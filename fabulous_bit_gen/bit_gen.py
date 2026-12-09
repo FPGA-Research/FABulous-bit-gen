@@ -20,7 +20,9 @@ Frame-select word (FrameBitsPerRow-bit, big-endian) - default layout:
 
 Frame data bytes:
   Concatenation of FrameBitsPerRow configuration bits from each emitted row
-  of that column (Y descending), bit-reversed per row, packed into bytes.
+  of that column, south row first, bit-reversed per row, packed into bytes.
+  South row first is Y descending under ``CoordinateOrigin`` ``top_left``
+  (the default) and Y ascending under ``bottom_left``.
   Emitted rows are interior-only by default, or all rows when
   ``include_border_rows`` is enabled.
 """
@@ -31,6 +33,7 @@ import pickle
 import re
 import sys
 from dataclasses import dataclass
+from enum import StrEnum
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 
@@ -67,6 +70,14 @@ and < FRAME_BITS_PER_ROW - FRAME_SELECT_WIDTH (outside column-index field).
 FABULOUS_VERSION: str = "1.0"
 """Default FABulous version string."""
 
+
+class CoordinateOrigin(StrEnum):
+    """Grid corner that holds tile coordinate X0Y0 in the spec and FASM."""
+
+    TOP_LEFT = "top_left"
+    BOTTOM_LEFT = "bottom_left"
+
+
 _CARRY_MUX_ALIAS: dict[str, str] = {"I0mux": "IOmux", "IOmux": "I0mux"}
 """Both spellings of the LUT carry-in mux config bit, each mapped to the other."""
 
@@ -83,6 +94,7 @@ class BitstreamFormat:
     include_border_rows: bool = False
     fabulous_version: str = "1.0"
     multi_clk_domains: bool = False
+    coordinate_origin: CoordinateOrigin = CoordinateOrigin.TOP_LEFT
 
 
 def _resolve_bitstream_format(spec_dict: dict) -> BitstreamFormat:
@@ -107,6 +119,9 @@ def _resolve_bitstream_format(spec_dict: dict) -> BitstreamFormat:
         include_border_rows=bool(pick("IncludeBorderRows", False)),
         fabulous_version=str(pick("FABulousVersion", FABULOUS_VERSION)),
         multi_clk_domains=bool(pick("MultiClkDomains", False)),
+        coordinate_origin=CoordinateOrigin(
+            str(pick("CoordinateOrigin", CoordinateOrigin.TOP_LEFT))
+        ),
     )
 
     if fmt.frame_select_width + 1 > fmt.frame_bits_per_row:
@@ -440,14 +455,17 @@ def _build_csv_and_frame_data(
 
     if bitstream_format.include_border_rows:
         logger.info("Border rows included in bitstream.")
-        start_row = num_rows - 1
-        stop_row = -1
+        ascending_y = range(num_rows)
     else:
         logger.info("Border rows excluded from bitstream (default).")
-        start_row = num_rows - 2
-        stop_row = 0
+        ascending_y = range(1, num_rows - 1)
 
-    for y in range(start_row, stop_row, -1):
+    if bitstream_format.coordinate_origin is CoordinateOrigin.BOTTOM_LEFT:
+        south_to_north = ascending_y
+    else:
+        south_to_north = ascending_y[::-1]
+
+    for y in south_to_north:
         for x in range(num_columns):
             tile_key = f"X{x}Y{y}"
             tile_type = spec_dict["TileMap"].get(tile_key, "NULL")
