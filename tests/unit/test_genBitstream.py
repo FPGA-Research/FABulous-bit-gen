@@ -2545,3 +2545,234 @@ class TestGenBitstreamBitManipulation:
         vh_content = vh_path.read_text()
 
         assert "640'b" in vh_content
+
+
+class TestGenBitstreamSparse:
+    """Tests for opt-in sparse binary bitstreams (omitting untouched frames)."""
+
+    def _run_gen(
+        self,
+        spec_dict: dict,
+        features: list[str],
+        output_file,
+        mocker,
+        *,
+        sparse: bool = False,
+    ) -> bytes:
+        spec_file = output_file.parent / "spec.bin"
+        fasm_file = output_file.parent / "test.fasm"
+        fasm_lines = [
+            FasmLine(
+                set_feature=SetFasmFeature(
+                    feature=feat,
+                    start=None,
+                    end=None,
+                    value=1,
+                    value_format=None,
+                ),
+                annotations=None,
+                comment=None,
+            )
+            for feat in features
+        ]
+        with spec_file.open("wb") as f:
+            pickle.dump(spec_dict, f)
+
+        mocker.patch(
+            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
+        )
+        mocker.patch(
+            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string",
+            return_value="canonical" if fasm_lines else "",
+        )
+        mocker.patch(
+            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
+        )
+        mocker.patch(
+            "fabulous_bit_gen.bit_gen.set_feature_to_str",
+            side_effect=lambda feat: feat.feature,
+        )
+
+        gen_bitstream(
+            str(fasm_file),
+            str(spec_file),
+            str(output_file),
+            sparse=sparse,
+        )
+        return output_file.read_bytes()
+
+    def test_empty_fasm_omits_all_frames_when_sparse(
+        self, minimal_spec_dict, temp_output_dir, mocker
+    ) -> None:
+        """Empty FASM with sparse=True writes only header + desync."""
+        full_bytes = self._run_gen(
+            minimal_spec_dict,
+            [],
+            temp_output_dir / "full.bin",
+            mocker,
+            sparse=False,
+        )
+        sparse_bytes = self._run_gen(
+            minimal_spec_dict,
+            [],
+            temp_output_dir / "sparse.bin",
+            mocker,
+            sparse=True,
+        )
+
+        # Default keeps full clearing bitstream: 20B header + 40 frames * 8B + 4B desync
+        assert len(full_bytes) == 20 + (2 * 20 * 8) + 4
+        # Sparse keeps only sync header (20B) + desync frame (4B)
+        assert sparse_bytes == bytes.fromhex(SYNC_HEADER_HEX) + (
+            1 << DESYNC_BIT
+        ).to_bytes(4, byteorder="big")
+
+    def test_only_touched_frames_written_with_exact_packets(
+        self, minimal_spec_dict, temp_output_dir, mocker
+    ) -> None:
+        """Only frames touched by FASM features should be emitted, with intact data."""
+        # X0Y1.W2MID7.A_I writes bits 110, 111 (col 0, frame 3)
+        # X1Y1.LUT4.INIT writes bits 0..3 (col 1, frame 0)
+        full_bytes = self._run_gen(
+            minimal_spec_dict,
+            ["X0Y1.W2MID7.A_I", "X1Y1.LUT4.INIT"],
+            temp_output_dir / "full.bin",
+            mocker,
+            sparse=False,
+        )
+        sparse_bytes = self._run_gen(
+            minimal_spec_dict,
+            ["X0Y1.W2MID7.A_I", "X1Y1.LUT4.INIT"],
+            temp_output_dir / "sparse.bin",
+            mocker,
+            sparse=True,
+        )
+
+        # Exactly 2 touched frames: (col=0, frame=3) and (col=1, frame=0)
+        # Each frame is 4B select word + 1 interior row * 4B = 8B
+        assert len(sparse_bytes) == 20 + (2 * 8) + 4
+        assert sparse_bytes[:20] == bytes.fromhex(SYNC_HEADER_HEX)
+        assert sparse_bytes[-4:] == (1 << DESYNC_BIT).to_bytes(4, byteorder="big")
+
+        pkt0 = sparse_bytes[20:28]
+        pkt1 = sparse_bytes[28:36]
+        expected_sel0 = (0 << (FRAME_BITS_PER_ROW - FRAME_SELECT_WIDTH)) | (1 << 3)
+        expected_sel1 = (1 << (FRAME_BITS_PER_ROW - FRAME_SELECT_WIDTH)) | (1 << 0)
+        assert int.from_bytes(pkt0[:4], "big") == expected_sel0
+        assert int.from_bytes(pkt1[:4], "big") == expected_sel1
+
+        # Packet bytes must match the corresponding packets in the full bitstream
+        full_pkt_c0_f3 = full_bytes[20 + 3 * 8 : 20 + 4 * 8]
+        c1_f0_offset = 20 + MAX_FRAMES_PER_COL * 8
+        full_pkt_c1_f0 = full_bytes[c1_f0_offset : c1_f0_offset + 8]
+        assert pkt0 == full_pkt_c0_f3
+        assert pkt1 == full_pkt_c1_f0
+
+    def test_zero_valued_functional_feature_frame_is_preserved(
+        self, minimal_spec_dict, temp_output_dir, mocker
+    ) -> None:
+        """A feature writing functional '0' bits must still emit its frame in sparse."""
+        spec = copy.deepcopy(minimal_spec_dict)
+        # Bits 50, 51 live in col 0, frame 1 (50 // 32 == 1)
+        spec["TileSpecs"]["X0Y1"]["MUX.SEL0"] = {50: "0", 51: "0"}
+        spec["TileSpecs_No_Mask"]["X0Y1"]["MUX.SEL0"] = {50: "0", 51: "0"}
+
+        sparse_bytes = self._run_gen(
+            spec,
+            ["X0Y1.MUX.SEL0"],
+            temp_output_dir / "sparse.bin",
+            mocker,
+            sparse=True,
+        )
+
+        # Frame (col=0, frame=1) must be written even though its payload is all zeros
+        assert len(sparse_bytes) == 20 + 8 + 4
+        sel = int.from_bytes(sparse_bytes[20:24], "big")
+        assert sel == ((0 << (FRAME_BITS_PER_ROW - FRAME_SELECT_WIDTH)) | (1 << 1))
+        assert sparse_bytes[24:28] == b"\x00\x00\x00\x00"
+
+    def test_empty_spec_feature_does_not_emit_frame(
+        self, minimal_spec_dict, temp_output_dir, mocker
+    ) -> None:
+        """A feature mapping to zero config bits ({}) must not mark any frame active."""
+        spec = copy.deepcopy(minimal_spec_dict)
+        spec["TileSpecs"]["X0Y1"]["FIXED.WIRE"] = {}
+        spec["TileSpecs_No_Mask"]["X0Y1"]["FIXED.WIRE"] = {}
+
+        sparse_bytes = self._run_gen(
+            spec,
+            ["X0Y1.FIXED.WIRE"],
+            temp_output_dir / "sparse.bin",
+            mocker,
+            sparse=True,
+        )
+
+        assert len(sparse_bytes) == 20 + 4
+
+    def test_non_binary_outputs_unchanged_when_sparse(
+        self, minimal_spec_dict, temp_output_dir, mocker
+    ) -> None:
+        """CSV, Verilog, and VHDL outputs must stay identical regardless of sparse."""
+        full_out = temp_output_dir / "full.bin"
+        sparse_out = temp_output_dir / "sparse.bin"
+        features = ["X0Y1.W2MID7.A_I", "X1Y1.LUT4.INIT"]
+
+        self._run_gen(minimal_spec_dict, features, full_out, mocker, sparse=False)
+        self._run_gen(minimal_spec_dict, features, sparse_out, mocker, sparse=True)
+
+        for suffix in (".csv", ".vh", ".vhd"):
+            assert (
+                full_out.with_suffix(suffix).read_text()
+                == sparse_out.with_suffix(suffix).read_text()
+            )
+
+    def test_no_mask_bits_do_not_trigger_binary_frames(
+        self, minimal_spec_dict, temp_output_dir, mocker
+    ) -> None:
+        """Sparse frame tracking should depend only on masked TileSpecs bits."""
+        spec = copy.deepcopy(minimal_spec_dict)
+        # Masked bit in frame 1 (bit 40); unmasked bit in frame 5 (bit 170)
+        spec["TileSpecs"]["X0Y1"]["MASK.DIFF"] = {40: "1"}
+        spec["TileSpecs_No_Mask"]["X0Y1"]["MASK.DIFF"] = {170: "1"}
+
+        sparse_bytes = self._run_gen(
+            spec,
+            ["X0Y1.MASK.DIFF"],
+            temp_output_dir / "sparse.bin",
+            mocker,
+            sparse=True,
+        )
+
+        # Only frame 1 should be emitted (not frame 5)
+        assert len(sparse_bytes) == 20 + 8 + 4
+        sel = int.from_bytes(sparse_bytes[20:24], "big")
+        assert sel == ((0 << (FRAME_BITS_PER_ROW - FRAME_SELECT_WIDTH)) | (1 << 1))
+
+    def test_excluded_border_row_does_not_emit_frame(
+        self, minimal_spec_dict, temp_output_dir, mocker
+    ) -> None:
+        """Features on excluded border rows must not mark frames active in .bin."""
+        spec = copy.deepcopy(minimal_spec_dict)
+        spec["TileMap"]["X0Y0"] = "W_IO"
+        spec["TileSpecs"]["X0Y0"]["BORDER.FEAT"] = {10: "1"}
+        spec["TileSpecs_No_Mask"]["X0Y0"]["BORDER.FEAT"] = {10: "1"}
+
+        sparse_excl = self._run_gen(
+            spec,
+            ["X0Y0.BORDER.FEAT"],
+            temp_output_dir / "excl.bin",
+            mocker,
+            sparse=True,
+        )
+        assert len(sparse_excl) == 20 + 4
+
+        spec["ArchSpecs"]["IncludeBorderRows"] = True
+        sparse_incl = self._run_gen(
+            spec,
+            ["X0Y0.BORDER.FEAT"],
+            temp_output_dir / "incl.bin",
+            mocker,
+            sparse=True,
+        )
+        # 3 rows (Y2, Y1, Y0) -> 4B select + 3 * 4B data = 16B for the 1 active frame
+        assert len(sparse_incl) == 20 + 16 + 4

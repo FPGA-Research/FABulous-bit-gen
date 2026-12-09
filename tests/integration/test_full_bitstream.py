@@ -4,7 +4,11 @@ import pickle
 
 import pytest
 
-from fabulous_bit_gen.bit_gen import gen_bitstream
+from fabulous_bit_gen.bit_gen import (
+    _compute_grid_size,
+    _resolve_bitstream_format,
+    gen_bitstream,
+)
 
 
 class TestFullBitstreamIntegration:
@@ -477,3 +481,131 @@ class TestRegressionSensitivity:
             output_base.with_suffix(".csv").read_text()
             != design.reference.csv.read_text()
         )
+
+
+def _decode_bitstream_to_frame_memory(
+    bitstream: bytes,
+    num_rows: int,
+    num_columns: int,
+    max_frames_per_col: int = 20,
+    frame_bits_per_row: int = 32,
+    frame_select_width: int = 5,
+    desync_bit: int = 20,
+    sync_header_hex: str = "00AAFF01000000010000000000000000FAB0FAB1",
+) -> tuple[dict[tuple[int, int], bytes], list[tuple[int, int]]]:
+    """Decode a FABulous binary bitstream into a zero-initialized frame memory map."""
+    header = bytes.fromhex(sync_header_hex)
+    assert bitstream.startswith(header)
+
+    word_bytes = (frame_bits_per_row + 7) // 8
+    frame_bytes = num_rows * word_bytes
+    desync_word = 1 << desync_bit
+    col_shift = frame_bits_per_row - frame_select_width
+    frame_mask = (1 << max_frames_per_col) - 1
+
+    memory: dict[tuple[int, int], bytes] = {
+        (col, frame): b"\x00" * frame_bytes
+        for col in range(num_columns)
+        for frame in range(max_frames_per_col)
+    }
+    written_frames: list[tuple[int, int]] = []
+
+    pos = len(header)
+    found_desync = False
+    while pos < len(bitstream):
+        word = int.from_bytes(bitstream[pos : pos + word_bytes], "big")
+        pos += word_bytes
+        if word == desync_word:
+            found_desync = True
+            break
+        col = word >> col_shift
+        strobe = word & frame_mask
+        assert strobe != 0
+        assert (strobe & (strobe - 1)) == 0
+        frame_idx = strobe.bit_length() - 1
+        data = bitstream[pos : pos + frame_bytes]
+        assert len(data) == frame_bytes
+        pos += frame_bytes
+        memory[(col, frame_idx)] = data
+        written_frames.append((col, frame_idx))
+
+    assert found_desync
+    assert pos == len(bitstream)
+    return memory, written_frames
+
+
+class TestSparseBitstreamIntegration:
+    """Integration tests proving sparse bitstream equivalence on real designs."""
+
+    def test_sparse_bitstream_reconstructs_identical_config_memory(
+        self, real_spec_dict, design, temp_output_dir
+    ) -> None:
+        """Applying a sparse .bin to a zeroed fabric must match the full .bin."""
+        spec_file = temp_output_dir / "spec.bin"
+        output_base = temp_output_dir / "output"
+
+        with spec_file.open("wb") as f:
+            pickle.dump(real_spec_dict, f)
+
+        gen_bitstream(
+            str(design.fasm_path),
+            str(spec_file),
+            str(output_base.with_suffix(".bin")),
+            sparse=True,
+        )
+
+        ref_bin = design.reference.bin.read_bytes()
+        sparse_bin = output_base.with_suffix(".bin").read_bytes()
+
+        assert len(sparse_bin) < len(ref_bin)
+
+        fmt = _resolve_bitstream_format(real_spec_dict)
+        num_columns, num_rows = _compute_grid_size(
+            {tile: [] for tile in real_spec_dict["TileMap"]}
+        )
+        emitted_rows = num_rows if fmt.include_border_rows else num_rows - 2
+
+        ref_mem, ref_written = _decode_bitstream_to_frame_memory(
+            ref_bin,
+            num_rows=emitted_rows,
+            num_columns=num_columns,
+            max_frames_per_col=fmt.max_frames_per_col,
+            frame_bits_per_row=fmt.frame_bits_per_row,
+            frame_select_width=fmt.frame_select_width,
+            desync_bit=fmt.desync_bit,
+            sync_header_hex=fmt.sync_header_hex,
+        )
+        sparse_mem, sparse_written = _decode_bitstream_to_frame_memory(
+            sparse_bin,
+            num_rows=emitted_rows,
+            num_columns=num_columns,
+            max_frames_per_col=fmt.max_frames_per_col,
+            frame_bits_per_row=fmt.frame_bits_per_row,
+            frame_select_width=fmt.frame_select_width,
+            desync_bit=fmt.desync_bit,
+            sync_header_hex=fmt.sync_header_hex,
+        )
+
+        assert len(ref_written) == num_columns * fmt.max_frames_per_col
+        assert 0 < len(sparse_written) < len(ref_written)
+        assert sparse_mem == ref_mem
+
+        # Guard against dropping frames whose active FASM features write '0' bits
+        # (e.g. 4:1 switchbox muxes encoded as 2'b00).
+        zero_mux_frames = {
+            "bouncy_spi_screen_standard_fab": (9, 1),
+            "bouncy_spi_screen_complex_dff_fab": (3, 5),
+        }
+        if design.name in zero_mux_frames:
+            assert zero_mux_frames[design.name] in sparse_written
+
+        # Non-binary outputs must remain identical to reference files
+        for suffix, ref_path in (
+            (".csv", design.reference.csv),
+            (".vh", design.reference.vh),
+            (".vhd", design.reference.vhd),
+        ):
+            assert (
+                output_base.with_suffix(suffix).read_text().strip()
+                == ref_path.read_text().strip()
+            )
