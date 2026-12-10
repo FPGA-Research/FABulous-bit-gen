@@ -1,5 +1,7 @@
 """Tests for bit_gen CLI entry point."""
 
+from importlib.metadata import version
+
 import pytest
 
 from fabulous_bit_gen.bit_gen import bit_gen
@@ -43,6 +45,15 @@ class TestBitGenCLI:
         with pytest.raises(SystemExit) as exc_info:
             bit_gen()
         assert exc_info.value.code == 0
+
+    @pytest.mark.parametrize("flag", ["-V", "--version"])
+    def test_version_flag_prints_package_version(self, flag, mocker, capsys) -> None:
+        """Version flags print the installed package version and exit with code 0."""
+        mocker.patch("sys.argv", ["bit_gen", flag])
+        with pytest.raises(SystemExit) as exc_info:
+            bit_gen()
+        assert exc_info.value.code == 0
+        assert capsys.readouterr().out == f"bit_gen {version('FABulous-bit-gen')}\n"
 
     @pytest.mark.parametrize(
         ("argv", "expected_args"),
