@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/FPGA-Research/FABulous-bit-gen/compare/v0.4.0...v0.5.0) (2026-12-11)
+
+
+### Features
+
+* **bitgen:** add opt-in --sparse flag to omit untouched frames from .bin ([#21](https://github.com/FPGA-Research/FABulous-bit-gen/issues/21)) ([f85676f](https://github.com/FPGA-Research/FABulous-bit-gen/commit/f85676f75fe3aacbbce2ba3b6f180f2ae5e2f4e8))
+
 ## [0.4.0](https://github.com/FPGA-Research/FABulous-bit-gen/compare/v0.3.1...v0.4.0) (2026-10-30)
 
 
