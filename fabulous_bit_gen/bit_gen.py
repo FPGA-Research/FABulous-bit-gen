@@ -179,7 +179,7 @@ def _apply_fasm_features(
     tile_bits: dict[str, list[int]],
     tile_bits_no_mask: dict[str, list[int]],
     bitstream_format: BitstreamFormat,
-) -> int:
+) -> tuple[int, dict[str, set[int]]]:
     """Apply FASM features to tile bit arrays in place. Skips CLK features.
 
     Parameters
@@ -197,8 +197,11 @@ def _apply_fasm_features(
 
     Returns
     -------
-    int
-        Number of features remapped between the I0mux and IOmux spellings.
+    tuple[int, dict[str, set[int]]]
+        ``(carry_mux_remaps, touched_bits)`` where ``carry_mux_remaps`` is the
+        number of features remapped between the I0mux and IOmux spellings, and
+        ``touched_bits`` maps each tile location to the set of masked bit
+        indices written by FASM features (regardless of bit value).
 
     Raises
     ------
@@ -207,8 +210,10 @@ def _apply_fasm_features(
     """
     # Track which bit indices have already been written for each tile so that
     # overwrites are detected regardless of the bit value.
-    touched_bits: dict[str, set] = {tile: set() for tile in tile_bits}
-    touched_bits_no_mask: dict[str, set] = {tile: set() for tile in tile_bits_no_mask}
+    touched_bits: dict[str, set[int]] = {tile: set() for tile in tile_bits}
+    touched_bits_no_mask: dict[str, set[int]] = {
+        tile: set() for tile in tile_bits_no_mask
+    }
     carry_mux_remaps = 0
 
     for line in canon_list:
@@ -295,7 +300,7 @@ def _apply_fasm_features(
                 f"Feature: {feature_name}\n"
                 "found in fasm file was not found in the bitstream spec"
             )
-    return carry_mux_remaps
+    return carry_mux_remaps, touched_bits
 
 
 def _compute_grid_size(tile_bits: dict[str, list[int]]) -> tuple[int, int]:
@@ -391,8 +396,9 @@ def _build_csv_and_frame_data(
     num_rows: int,
     num_columns: int,
     bitstream_format: BitstreamFormat,
-) -> tuple[str, list[list[bytes]]]:
-    """Build the CSV output string and per-column frame byte arrays.
+    touched_bits: dict[str, set[int]] | None = None,
+) -> tuple[str, list[list[bytes]], set[tuple[int, int]]]:
+    """Build the CSV output string, frame byte arrays, and active frame set.
 
     Border rows (top/bottom) are excluded by default per FABulous convention.
 
@@ -408,12 +414,17 @@ def _build_csv_and_frame_data(
         Total column count from ``_compute_grid_size``.
     bitstream_format : BitstreamFormat
         Supplies frame dimensions and ``include_border_rows``.
+    touched_bits : dict[str, set[int]] | None
+        Optional per-tile sets of masked bit indices written by FASM features.
+        Used to compute which ``(col, frame_idx)`` pairs received functional
+        configuration bits on emitted rows.
 
     Returns
     -------
-    tuple[str, list[list[bytes]]]
-        ``(csv_str, bit_array)`` where ``bit_array[col][frame]``
-        holds the packed bytes for binary assembly.
+    tuple[str, list[list[bytes]], set[tuple[int, int]]]
+        ``(csv_str, bit_array, active_frames)`` where ``bit_array[col][frame]``
+        holds the packed bytes for binary assembly and ``active_frames`` holds
+        all ``(col, frame_idx)`` pairs touched by FASM features on emitted rows.
 
     Raises
     ------
@@ -425,6 +436,7 @@ def _build_csv_and_frame_data(
         [b"" for _ in range(bitstream_format.max_frames_per_col)]
         for _ in range(num_columns)
     ]
+    active_frames: set[tuple[int, int]] = set()
 
     if bitstream_format.include_border_rows:
         logger.info("Border rows included in bitstream.")
@@ -441,6 +453,11 @@ def _build_csv_and_frame_data(
             tile_type = spec_dict["TileMap"].get(tile_key, "NULL")
 
             tile_csv = f"{tile_key},{tile_type},{x},{y}\n"
+
+            if tile_type != "NULL" and touched_bits is not None:
+                for bit_idx in touched_bits.get(tile_key, ()):
+                    frame_idx = bit_idx // bitstream_format.frame_bits_per_row
+                    active_frames.add((x, frame_idx))
 
             for frame_idx in range(bitstream_format.max_frames_per_col):
                 if tile_type == "NULL":
@@ -469,13 +486,15 @@ def _build_csv_and_frame_data(
 
             csv_str += tile_csv + "\n"
 
-    return csv_str, bit_array
+    return csv_str, bit_array, active_frames
 
 
 def _build_binary_bitstream(
     bit_array: list[list[bytes]],
     num_columns: int,
     bitstream_format: BitstreamFormat,
+    active_frames: set[tuple[int, int]] | None = None,
+    sparse: bool = False,
 ) -> bytes:
     """Assemble binary bitstream: sync header + frame-select/data pairs + desync frame.
 
@@ -487,18 +506,43 @@ def _build_binary_bitstream(
         Total number of columns in the grid.
     bitstream_format : BitstreamFormat
         Wire-format settings.
+    active_frames : set[tuple[int, int]] | None
+        Set of ``(col, frame_idx)`` pairs touched by FASM features. Required
+        when ``sparse`` is ``True``.
+    sparse : bool
+        When ``True``, omit untouched frames (frames not in ``active_frames``)
+        from the binary output while preserving all touched frames even if their
+        functional bit values are zero. Defaults to ``False``.
 
     Returns
     -------
     bytes
         Complete binary bitstream.
+
+    Raises
+    ------
+    ValueError
+        If ``sparse`` is ``True`` and ``active_frames`` is ``None``.
     """
+    if sparse and active_frames is None:
+        raise ValueError("active_frames must be provided when sparse=True")
+
     # Add sync header at the start
     bitstream = bytes.fromhex(bitstream_format.sync_header_hex)
 
+    total_frames = 0
+    written_frames = 0
     # Add one (frame-select word + frame data) pair per frame per column.
     for col in range(num_columns):
         for frame_idx, frame_data in enumerate(bit_array[col]):
+            total_frames += 1
+            if (
+                sparse
+                and active_frames is not None
+                and (col, frame_idx) not in active_frames
+            ):
+                continue
+            written_frames += 1
             # Frame-select word: column in top bits (address),
             # frame as one-hot bit (select).
             frame_select_word = (
@@ -514,6 +558,19 @@ def _build_binary_bitstream(
             # Frame data: packed config bits for this column/frame across all rows
             bitstream += frame_data
 
+    if sparse:
+        omitted_frames = total_frames - written_frames
+        logger.info(
+            f"Sparse bitstream: wrote {written_frames}/{total_frames} touched "
+            f"frames (omitted {omitted_frames})."
+        )
+        if active_frames:
+            frames_by_col: dict[int, list[int]] = {}
+            for col, frame_idx in sorted(active_frames):
+                frames_by_col.setdefault(col, []).append(frame_idx)
+            for col, frames in frames_by_col.items():
+                logger.debug(f"  Column {col} active frames: {frames}")
+
     # Desync frame signals end-of-bitstream.
     desync_frame = (1 << bitstream_format.desync_bit).to_bytes(
         math.ceil(bitstream_format.frame_bits_per_row / 8), byteorder="big"
@@ -522,7 +579,12 @@ def _build_binary_bitstream(
     return bitstream
 
 
-def gen_bitstream(fasm_file: str, spec_file: str, bitstream_file: str) -> None:
+def gen_bitstream(
+    fasm_file: str,
+    spec_file: str,
+    bitstream_file: str,
+    sparse: bool = False,
+) -> None:
     """Generate bitstream outputs (.csv, .vh, .vhd, .bin) from a FASM file and spec.
 
     Parameters
@@ -534,6 +596,12 @@ def gen_bitstream(fasm_file: str, spec_file: str, bitstream_file: str) -> None:
         (``TileMap``, ``TileSpecs``, ``FrameMap``, ``ArchSpecs``, ...).
     bitstream_file : str
         Base output path; extension is replaced for each output format.
+    sparse : bool
+        When ``True``, generate a sparse binary ``.bin`` bitstream that omits
+        frames untouched by any FASM feature (frames with zero-valued functional
+        bits are preserved). ``.csv``, ``.vh``, and ``.vhd`` outputs are
+        unchanged. Only safe when untouched fabric latches do not need to be
+        cleared. Defaults to ``False``.
 
     Raises
     ------
@@ -559,7 +627,7 @@ def gen_bitstream(fasm_file: str, spec_file: str, bitstream_file: str) -> None:
     tile_bits = {tile: [0] * total_bits for tile in spec_dict["TileMap"]}
     tile_bits_no_mask = {tile: [0] * total_bits for tile in spec_dict["TileMap"]}
 
-    carry_mux_remaps = _apply_fasm_features(
+    carry_mux_remaps, touched_bits = _apply_fasm_features(
         canon_list, spec_dict, tile_bits, tile_bits_no_mask, bitstream_format
     )
 
@@ -577,17 +645,20 @@ def gen_bitstream(fasm_file: str, spec_file: str, bitstream_file: str) -> None:
         spec_dict,
         bitstream_format,
     )
-    csv_str, bit_array = _build_csv_and_frame_data(
+    csv_str, bit_array, active_frames = _build_csv_and_frame_data(
         tile_bits,
         spec_dict,
         num_rows,
         num_columns,
         bitstream_format,
+        touched_bits=touched_bits,
     )
     bitstream_bytes = _build_binary_bitstream(
         bit_array,
         num_columns,
         bitstream_format,
+        active_frames=active_frames,
+        sparse=sparse,
     )
 
     output_path = Path(bitstream_file)
@@ -658,11 +729,25 @@ def bit_gen() -> None:
     gen_parser.add_argument(
         "output_file", help="Path to write the output bitstream (.bin)"
     )
+    gen_parser.add_argument(
+        "--sparse",
+        action="store_true",
+        help=(
+            "Emit a sparse binary (.bin) bitstream that omits frames untouched "
+            "by any FASM feature (frames with zero-valued functional bits are "
+            "preserved). .csv, .vh, and .vhd outputs are unchanged."
+        ),
+    )
 
     args = parser.parse_args()
 
     if args.command == "genBitstream":
-        gen_bitstream(args.fasm_file, args.spec_file, args.output_file)
+        gen_bitstream(
+            args.fasm_file,
+            args.spec_file,
+            args.output_file,
+            sparse=args.sparse,
+        )
     else:
         parser.print_help()
 

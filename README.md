@@ -27,7 +27,9 @@ pip install FABulous-bit-gen
 ### Command Line
 
 ```bash
-bit_gen -genBitstream input.fasm spec.pkl output.bin
+bit_gen genBitstream input.fasm spec.pkl output.bin
+# Optional: sparse bitstream omitting frames untouched by any FASM feature
+bit_gen genBitstream input.fasm spec.pkl output.bin --sparse
 ```
 
 ### Python API
@@ -36,6 +38,8 @@ bit_gen -genBitstream input.fasm spec.pkl output.bin
 from fabulous_bit_gen import gen_bitstream
 
 gen_bitstream("input.fasm", "spec.pkl", "output.bin")
+# Optional: emit a sparse binary (.bin) bitstream (preserves frames with functional 0-bits)
+gen_bitstream("input.fasm", "spec.pkl", "output.bin", sparse=True)
 ```
 
 ## License
