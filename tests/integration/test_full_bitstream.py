@@ -1,14 +1,25 @@
 """Integration tests using real test data."""
 
+import copy
 import pickle
+import re
 
 import pytest
 
 from fabulous_bit_gen.bit_gen import (
+    CoordinateOrigin,
     _compute_grid_size,
     _resolve_bitstream_format,
     gen_bitstream,
 )
+
+_TILE_KEY = re.compile(r"^X(\d+)Y(\d+)")
+
+
+def _mirror_tile_key(key: str, num_rows: int) -> str:
+    match = _TILE_KEY.match(key)
+    assert match is not None, key
+    return f"X{match[1]}Y{num_rows - 1 - int(match[2])}{key[match.end() :]}"
 
 
 class TestFullBitstreamIntegration:
@@ -131,6 +142,37 @@ class TestFullBitstreamIntegration:
         ]
 
         assert generated_lines == expected_lines
+
+    def test_bottom_left_spec_matches_top_left_reference_binary(
+        self, real_spec_dict, design, temp_output_dir
+    ) -> None:
+        """A spec and FASM mirrored to bottom-left emit the reference binary."""
+        num_rows = 1 + max(
+            int(_TILE_KEY.match(key)[2]) for key in real_spec_dict["TileMap"]
+        )
+        spec = copy.deepcopy(real_spec_dict)
+        for table in ("TileMap", "TileSpecs", "TileSpecs_No_Mask"):
+            spec[table] = {
+                _mirror_tile_key(key, num_rows): value
+                for key, value in spec[table].items()
+            }
+        spec["ArchSpecs"]["CoordinateOrigin"] = CoordinateOrigin.BOTTOM_LEFT.value
+
+        fasm_file = temp_output_dir / "mirrored.fasm"
+        fasm_file.write_text(
+            "\n".join(
+                _mirror_tile_key(line, num_rows) if _TILE_KEY.match(line) else line
+                for line in design.fasm_path.read_text().splitlines()
+            )
+        )
+        spec_file = temp_output_dir / "spec.bin"
+        with spec_file.open("wb") as f:
+            pickle.dump(spec, f)
+        output_bin = temp_output_dir / "output.bin"
+
+        gen_bitstream(str(fasm_file), str(spec_file), str(output_bin))
+
+        assert output_bin.read_bytes() == design.reference.bin.read_bytes()
 
 
 class TestFullBitstreamIntegrationFaultCases:

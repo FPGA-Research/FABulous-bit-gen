@@ -13,6 +13,7 @@ from fabulous_bit_gen.bit_gen import (
     FRAME_SELECT_WIDTH,
     MAX_FRAMES_PER_COL,
     SYNC_HEADER_HEX,
+    CoordinateOrigin,
     _resolve_bitstream_format,
     gen_bitstream,
 )
@@ -1228,7 +1229,8 @@ class TestGenBitstreamFaultCases:
         assert resolved.desync_bit == DESYNC_BIT
         assert resolved.fabulous_version == "1.0"
         assert resolved.multi_clk_domains is False
-        assert mock_logger.debug.call_count == 8
+        assert resolved.coordinate_origin is CoordinateOrigin.TOP_LEFT
+        assert mock_logger.debug.call_count == 9
 
     def test_resolve_format_uses_fabulous_version_from_spec(self, mocker) -> None:
         """FABulousVersion present in spec should be used as-is."""
@@ -1245,6 +1247,24 @@ class TestGenBitstreamFaultCases:
         resolved = _resolve_bitstream_format({"MultiClkDomains": True, "ArchSpecs": {}})
 
         assert resolved.multi_clk_domains is True
+
+    @pytest.mark.parametrize("origin", list(CoordinateOrigin))
+    def test_resolve_format_uses_coordinate_origin_from_spec(
+        self, mocker, origin: CoordinateOrigin
+    ) -> None:
+        """CoordinateOrigin present in ArchSpecs should be used as-is."""
+        mocker.patch("fabulous_bit_gen.bit_gen.logger")
+        resolved = _resolve_bitstream_format(
+            {"ArchSpecs": {"CoordinateOrigin": origin.value}}
+        )
+
+        assert resolved.coordinate_origin is origin
+
+    def test_resolve_format_raises_on_unknown_coordinate_origin(self, mocker) -> None:
+        """An unknown CoordinateOrigin value raises ValueError."""
+        mocker.patch("fabulous_bit_gen.bit_gen.logger")
+        with pytest.raises(ValueError, match="top_right"):
+            _resolve_bitstream_format({"ArchSpecs": {"CoordinateOrigin": "top_right"}})
 
     def test_resolve_format_raises_when_max_frames_exceeds_select_bits(self) -> None:
         """MaxFramesPerCol exceeding selectable frame bits raises ValueError."""
