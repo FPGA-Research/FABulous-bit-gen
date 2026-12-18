@@ -75,9 +75,6 @@ generate `.hex` output; these files are kept for context and future use.
 | `test_data_dir` | session | `Path` to `tests/test_data/` |
 | `real_spec_dict` | session | deserialized `bitStreamSpec.bin` |
 | `design` | session x3 | paths for one design (fasm + reference outputs) |
-| `synthetic_fasm_lines` | function | hand-crafted `FasmLine` list |
-| `synthetic_fasm_lines_with_clk` | function | includes a CLK line (filtered) |
-| `synthetic_fasm_lines_invalid_tile` | function | tile absent from spec |
 
 To add a new design, drop its files under `tests/test_data/<name>/` and
 add the directory name to the `_DESIGNS` list in `conftest.py`.
