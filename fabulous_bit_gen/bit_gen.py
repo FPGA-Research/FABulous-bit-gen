@@ -1,5 +1,3 @@
-#!/usr/bin/env python
-
 """Bitstream generation utilities for FABulous FPGA fabrics.
 
 Binary bitstream structure::
@@ -27,14 +25,11 @@ Frame data bytes:
   ``include_border_rows`` is enabled.
 """
 
-import argparse
 import math
 import pickle
 import re
-import sys
 from dataclasses import dataclass
 from enum import StrEnum
-from importlib.metadata import version as _pkg_version
 from pathlib import Path
 
 from fasm_toolkit import FasmFile, parse_file
@@ -671,76 +666,3 @@ def gen_bitstream(
 
 # Keep backwards-compatible function name
 genBitstream = gen_bitstream
-
-
-def bit_gen() -> None:
-    """Command-line entry point for bitstream generation."""
-    # Backwards compat: old CLI used `-genBitstream` (flag style)
-    if len(sys.argv) > 1 and sys.argv[1] == "-genBitstream":
-        sys.argv[1] = "genBitstream"
-
-    parser = argparse.ArgumentParser(
-        prog="bit_gen",
-        description="FABulous bitstream generation tool",
-        epilog=(
-            "Examples:\n"
-            "  bit_gen genBitstream design.fasm bitStreamSpec.bin out.bin\n"
-            "  bit_gen -genBitstream design.fasm bitStreamSpec.bin out.bin  "
-            "  # legacy form\n"
-        ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    parser.add_argument(
-        "-V",
-        "--version",
-        action="version",
-        version=f"bit_gen {_pkg_version('FABulous-bit-gen')}",
-    )
-    subparsers = parser.add_subparsers(dest="command")
-
-    gen_parser = subparsers.add_parser(
-        "genBitstream",
-        help="Generate a bitstream from a FASM file and bitstream spec",
-        description=(
-            "Convert a FASM feature file and a FABulous bitstream spec (.bin) "
-            "into a binary bitstream ready for fabric configuration."
-        ),
-        epilog=(
-            "Example:\n"
-            "  bit_gen genBitstream build/design.fasm "
-            "../.FABulous/bitStreamSpec.bin build/design.bin\n"
-        ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    gen_parser.add_argument("fasm_file", help="Path to the input FASM file")
-    gen_parser.add_argument(
-        "spec_file", help="Path to the FABulous bitstream spec (.bin)"
-    )
-    gen_parser.add_argument(
-        "output_file", help="Path to write the output bitstream (.bin)"
-    )
-    gen_parser.add_argument(
-        "--sparse",
-        action="store_true",
-        help=(
-            "Emit a sparse binary (.bin) bitstream that omits frames untouched "
-            "by any FASM feature (frames with zero-valued functional bits are "
-            "preserved). .csv, .vh, and .vhd outputs are unchanged."
-        ),
-    )
-
-    args = parser.parse_args()
-
-    if args.command == "genBitstream":
-        gen_bitstream(
-            args.fasm_file,
-            args.spec_file,
-            args.output_file,
-            sparse=args.sparse,
-        )
-    else:
-        parser.print_help()
-
-
-if __name__ == "__main__":
-    bit_gen()

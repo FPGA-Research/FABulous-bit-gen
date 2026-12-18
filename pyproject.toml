@@ -21,6 +21,7 @@ classifiers = [
 dependencies = [
     'loguru>=0.7.0',
     "fasm-toolkit>=0.1.2",
+    "typer>=0.27",
 ]
 
 [project.urls]
@@ -28,7 +29,7 @@ Repository = "https://github.com/FPGA-Research/FABulous-bit-gen"
 Documentation = "https://fabulous.readthedocs.io"
 
 [project.scripts]
-bit_gen = "fabulous_bit_gen.bit_gen:bit_gen"
+bit_gen = "fabulous_bit_gen.cli:bit_gen"
 
 [tool.setuptools_scm]
 version_scheme = "guess-next-dev"

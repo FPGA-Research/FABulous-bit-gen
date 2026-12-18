@@ -53,6 +53,7 @@ source = { editable = "." }
 dependencies = [
     { name = "fasm-toolkit" },
     { name = "loguru" },
+    { name = "typer" },
 ]
 
 [package.dev-dependencies]
@@ -67,6 +68,7 @@ dev = [
 requires-dist = [
     { name = "fasm-toolkit", specifier = ">=0.1.2" },
     { name = "loguru", specifier = ">=0.7.0" },
+    { name = "typer", specifier = ">=0.27" },
 ]
 
 [package.metadata.requires-dev]
