@@ -3,6 +3,7 @@
 import copy
 import pickle
 import re
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +23,24 @@ from fabulous_bit_gen.custom_exception import SpecMissMatch
 class TestGenBitstreamInitialization:
     """Tests for genBitstream initialization."""
 
+    @pytest.mark.parametrize("as_arg", [str, Path], ids=["str", "path"])
+    def test_accepts_str_and_path_arguments(
+        self, as_arg, minimal_spec_dict, temp_output_dir
+    ) -> None:
+        """Both ``str`` and ``Path`` arguments write all four outputs."""
+        spec_file = temp_output_dir / "spec.bin"
+        fasm_file = temp_output_dir / "test.fasm"
+        output_file = temp_output_dir / "output.bin"
+
+        fasm_file.write_text("")
+        with spec_file.open("wb") as f:
+            pickle.dump(minimal_spec_dict, f)
+
+        gen_bitstream(as_arg(fasm_file), as_arg(spec_file), as_arg(output_file))
+
+        for suffix in (".csv", ".vh", ".vhd", ".bin"):
+            assert output_file.with_suffix(suffix).exists()
+
     def test_initializes_tile_dicts_with_zeros(
         self, minimal_spec_dict, temp_output_dir
     ) -> None:
@@ -34,7 +53,7 @@ class TestGenBitstreamInitialization:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         assert output_file.with_suffix(".csv").exists()
 
@@ -50,7 +69,7 @@ class TestGenBitstreamInitialization:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         csv_content = csv_path.read_text()
@@ -88,7 +107,7 @@ class TestGenBitstreamFasmProcessing:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_content = output_file.with_suffix(".csv").read_text()
         # Valid feature was processed; CLK feature filtered
@@ -116,7 +135,7 @@ class TestGenBitstreamFasmProcessing:
             pickle.dump(spec, f)
 
         # Bit 60 lives in frame 1 (60 // 32), reversed within its 32-bit row.
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_content = output_file.with_suffix(".csv").read_text()
         # frame1 row for X0Y1: bit 60 -> index 28 within the frame, reversed.
@@ -147,7 +166,7 @@ class TestGenBitstreamFasmProcessing:
             pickle.dump(spec, f)
 
         with pytest.raises(SpecMissMatch):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
     def test_valid_feature_sets_bits_in_tile(
         self, minimal_spec_dict, temp_output_dir
@@ -162,7 +181,7 @@ class TestGenBitstreamFasmProcessing:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         assert csv_path.exists()
@@ -182,7 +201,7 @@ class TestGenBitstreamFasmProcessing:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         csv_content = csv_path.read_text()
@@ -201,7 +220,7 @@ class TestGenBitstreamFasmProcessing:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         csv_content = csv_path.read_text()
@@ -223,7 +242,7 @@ class TestGenBitstreamFasmProcessing:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         assert csv_path.exists()
@@ -243,7 +262,7 @@ class TestGenBitstreamFasmProcessing:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         assert csv_path.exists()
@@ -262,7 +281,7 @@ class TestGenBitstreamFasmProcessing:
         fasm_file.write_text("")
         mock_logger = mocker.patch("fabulous_bit_gen.bit_gen.logger")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         csv_content = csv_path.read_text()
@@ -300,7 +319,7 @@ class TestGenBitstreamFasmProcessing:
 
         mock_logger = mocker.patch("fabulous_bit_gen.bit_gen.logger")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
         return mock_logger
 
     def test_overlapping_features_emit_warning(
@@ -457,7 +476,7 @@ class TestGenBitstreamVersionCompat:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
         mock_logger = mocker.patch("fabulous_bit_gen.bit_gen.logger")
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
         return mock_logger
 
     @pytest.mark.parametrize("version", ["1.0", "2.0b", "2.0", "2.1", "3.0"])
@@ -522,7 +541,7 @@ class TestGenBitstreamErrorHandling:
             pickle.dump(minimal_spec_dict, f)
 
         with pytest.raises(SpecMissMatch) as exc_info:
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
         assert "X99Y99" in str(exc_info.value)
 
@@ -540,7 +559,7 @@ class TestGenBitstreamErrorHandling:
             pickle.dump(minimal_spec_dict, f)
 
         with pytest.raises(SpecMissMatch) as exc_info:
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
         assert "UNKNOWN.FEATURE" in str(exc_info.value)
 
@@ -558,7 +577,7 @@ class TestGenBitstreamErrorHandling:
             pickle.dump(minimal_spec_dict, f)
 
         with pytest.raises(SpecMissMatch) as exc_info:
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
         error_msg = str(exc_info.value)
         assert "X0Y1" in error_msg
@@ -577,7 +596,7 @@ class TestGenBitstreamFaultCases:
         fasm_file.write_text("")
 
         with pytest.raises(FileNotFoundError):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
     def test_fasm_file_not_found(self, minimal_spec_dict, temp_output_dir) -> None:
         """Missing FASM file should raise FileNotFoundError."""
@@ -589,7 +608,7 @@ class TestGenBitstreamFaultCases:
             pickle.dump(minimal_spec_dict, f)
 
         with pytest.raises(FileNotFoundError):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
     def test_corrupted_pickle_spec_file(self, temp_output_dir) -> None:
         """Corrupted pickle file should raise pickle.UnpicklingError."""
@@ -602,7 +621,7 @@ class TestGenBitstreamFaultCases:
             f.write(b"corrupted pickle data")
 
         with pytest.raises(pickle.UnpicklingError):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
     def test_empty_spec_dict(self, temp_output_dir) -> None:
         """Empty spec dict should raise KeyError."""
@@ -615,7 +634,7 @@ class TestGenBitstreamFaultCases:
             pickle.dump({}, f)
 
         with pytest.raises(KeyError):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
     def test_spec_dict_missing_archspecs(self, temp_output_dir) -> None:
         """Spec dict missing ArchSpecs should use default fallback values."""
@@ -634,7 +653,7 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             pickle.dump(incomplete_spec, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
         assert output_file.exists()
 
     def test_spec_dict_missing_tilemap(self, temp_output_dir) -> None:
@@ -655,7 +674,7 @@ class TestGenBitstreamFaultCases:
             pickle.dump(incomplete_spec, f)
 
         with pytest.raises(KeyError):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
     def test_spec_dict_missing_tilespecs(self, temp_output_dir) -> None:
         """Spec dict missing TileSpecs should raise KeyError."""
@@ -675,7 +694,7 @@ class TestGenBitstreamFaultCases:
             pickle.dump(incomplete_spec, f)
 
         with pytest.raises(KeyError):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
     def test_spec_dict_missing_framemap(self, temp_output_dir) -> None:
         """Spec dict missing FrameMap should raise KeyError."""
@@ -695,7 +714,7 @@ class TestGenBitstreamFaultCases:
             pickle.dump(incomplete_spec, f)
 
         with pytest.raises(KeyError):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
     def test_archspecs_missing_maxframespercol(self, temp_output_dir) -> None:
         """ArchSpecs missing MaxFramesPerCol should use fallback value."""
@@ -715,7 +734,7 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             pickle.dump(incomplete_spec, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
         assert output_file.exists()
 
     def test_archspecs_missing_framebitsperrow(self, temp_output_dir) -> None:
@@ -736,7 +755,7 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             pickle.dump(incomplete_spec, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
         assert output_file.exists()
 
     def test_resolve_bitstream_format_warns_when_using_defaults(self, mocker) -> None:
@@ -847,9 +866,9 @@ class TestGenBitstreamFaultCases:
 
         with pytest.raises(ValueError, match="columns.*FRAME_SELECT_WIDTH"):
             gen_bitstream(
-                str(fasm_file),
-                str(spec_file),
-                str(temp_output_dir / "output.bin"),
+                fasm_file,
+                spec_file,
+                (temp_output_dir / "output.bin"),
             )
 
     def test_feature_with_insufficient_parts(
@@ -866,7 +885,7 @@ class TestGenBitstreamFaultCases:
             pickle.dump(minimal_spec_dict, f)
 
         with pytest.raises(SpecMissMatch, match="fewer than 3 dot-separated parts"):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
     def test_tile_coord_invalid_format(
         self, minimal_spec_dict, temp_output_dir
@@ -887,7 +906,7 @@ class TestGenBitstreamFaultCases:
         fasm_file.write_text("")
 
         with pytest.raises(ValueError, match="XnYm format"):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
 
 class TestGenBitstreamEdgeCases:
@@ -906,7 +925,7 @@ class TestGenBitstreamEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_content = output_file.with_suffix(".csv").read_text()
         # Extra part silently ignored; feature "W2MID7.A_I" resolved correctly
@@ -925,7 +944,7 @@ class TestGenBitstreamEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_content = output_file.with_suffix(".csv").read_text()
         # CLK-substring feature filtered (would raise SpecMissMatch if not)
@@ -953,7 +972,7 @@ class TestGenBitstreamEdgeCases:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         assert output_file.exists()
 
@@ -979,7 +998,7 @@ class TestGenBitstreamEdgeCases:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
         assert output_file.exists()
 
     def test_single_column_grid(self, temp_output_dir) -> None:
@@ -1002,7 +1021,7 @@ class TestGenBitstreamEdgeCases:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         assert output_file.exists()
 
@@ -1026,7 +1045,7 @@ class TestGenBitstreamEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         assert output_file.exists()
 
@@ -1051,7 +1070,7 @@ class TestGenBitstreamEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         assert output_file.exists()
 
@@ -1072,7 +1091,7 @@ class TestGenBitstreamEdgeCases:
         fasm_file = temp_output_dir / "test.fasm"
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         assert output_file.exists()
 
@@ -1092,7 +1111,7 @@ class TestGenBitstreamEdgeCases:
         fasm_file.write_text("")
 
         monkeypatch.chdir(temp_output_dir)
-        gen_bitstream(str(fasm_file), str(spec_file), "output.bin")
+        gen_bitstream(fasm_file, spec_file, Path("output.bin"))
 
         assert (temp_output_dir / "output.bin").exists()
 
@@ -1113,7 +1132,7 @@ class TestGenBitstreamNullTileHandling:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         csv_content = csv_path.read_text()
@@ -1135,7 +1154,7 @@ class TestGenBitstreamNullTileHandling:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         vh_path = output_file.with_suffix(".vh")
         vh_content = vh_path.read_text()
@@ -1172,7 +1191,7 @@ class TestGenBitstreamFrameMap:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         vh_path = output_file.with_suffix(".vh")
         vh_content = vh_path.read_text()
@@ -1191,7 +1210,7 @@ class TestGenBitstreamFrameMap:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         vh_path = output_file.with_suffix(".vh")
         vh_content = vh_path.read_text()
@@ -1213,7 +1232,7 @@ class TestGenBitstreamCsvOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         assert csv_path.exists()
@@ -1233,7 +1252,7 @@ class TestGenBitstreamCsvOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         csv_content = csv_path.read_text()
@@ -1255,7 +1274,7 @@ class TestGenBitstreamCsvOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         csv_content = csv_path.read_text()
@@ -1277,7 +1296,7 @@ class TestGenBitstreamCsvOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         csv_content = csv_path.read_text()
@@ -1311,7 +1330,7 @@ class TestGenBitstreamVhdlOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         vhd_path = output_file.with_suffix(".vhd")
         assert vhd_path.exists()
@@ -1331,7 +1350,7 @@ class TestGenBitstreamVhdlOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         vhd_path = output_file.with_suffix(".vhd")
         vhd_content = vhd_path.read_text()
@@ -1354,7 +1373,7 @@ class TestGenBitstreamVhdlOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         vhd_path = output_file.with_suffix(".vhd")
         vhd_content = vhd_path.read_text()
@@ -1381,7 +1400,7 @@ class TestGenBitstreamVerilogOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         vh_path = output_file.with_suffix(".vh")
         assert vh_path.exists()
@@ -1401,7 +1420,7 @@ class TestGenBitstreamVerilogOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         vh_path = output_file.with_suffix(".vh")
         vh_content = vh_path.read_text()
@@ -1422,7 +1441,7 @@ class TestGenBitstreamVerilogOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         vh_path = output_file.with_suffix(".vh")
         vh_content = vh_path.read_text()
@@ -1446,7 +1465,7 @@ class TestGenBitstreamNoneSetFeature:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_content = output_file.with_suffix(".csv").read_text()
         assert "X0Y1" in csv_content
@@ -1464,7 +1483,7 @@ class TestGenBitstreamNoneSetFeature:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         assert output_file.with_suffix(".csv").exists()
 
@@ -1485,7 +1504,7 @@ class TestGenBitstreamCsvRowBoundaries:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_content = output_file.with_suffix(".csv").read_text()
         tile_lines = [
@@ -1509,7 +1528,7 @@ class TestGenBitstreamCsvRowBoundaries:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_content = output_file.with_suffix(".csv").read_text()
         tile_lines = [
@@ -1558,7 +1577,7 @@ class TestGenBitstreamSpecInconsistency:
             pickle.dump(spec_dict, f)
 
         with pytest.raises(SpecMissMatch, match="TileSpecs_No_Mask"):
-            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            gen_bitstream(fasm_file, spec_file, output_file)
 
 
 class TestGenBitstreamBinaryOutput:
@@ -1579,7 +1598,7 @@ class TestGenBitstreamBinaryOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         assert output_file.exists()
 
@@ -1598,7 +1617,7 @@ class TestGenBitstreamBinaryOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         with output_file.open("rb") as f:
             header = f.read(20)
@@ -1619,7 +1638,7 @@ class TestGenBitstreamBinaryOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         with output_file.open("rb") as f:
             content = f.read()
@@ -1640,7 +1659,7 @@ class TestGenBitstreamBinaryOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         with output_file.open("rb") as f:
             content = f.read()
@@ -1662,7 +1681,7 @@ class TestGenBitstreamBinaryOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         with output_file.open("rb") as f:
             content = f.read()
@@ -1688,7 +1707,7 @@ class TestGenBitstreamBinaryOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         with output_file.open("rb") as f:
             content = f.read()
@@ -1720,7 +1739,7 @@ class TestGenBitstreamBinaryOutput:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         with output_file.open("rb") as f:
             content = f.read()
@@ -1750,7 +1769,7 @@ class TestGenBitstreamBitManipulation:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         csv_path = output_file.with_suffix(".csv")
         csv_content = csv_path.read_text()
@@ -1776,7 +1795,7 @@ class TestGenBitstreamBitManipulation:
 
         fasm_file.write_text("")
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+        gen_bitstream(fasm_file, spec_file, output_file)
 
         vh_path = output_file.with_suffix(".vh")
         vh_content = vh_path.read_text()
@@ -1802,9 +1821,9 @@ class TestGenBitstreamSparse:
             pickle.dump(spec_dict, f)
 
         gen_bitstream(
-            str(fasm_file),
-            str(spec_file),
-            str(output_file),
+            fasm_file,
+            spec_file,
+            output_file,
             sparse=sparse,
         )
         return output_file.read_bytes()

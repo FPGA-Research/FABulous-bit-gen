@@ -35,11 +35,13 @@ bit_gen genBitstream input.fasm spec.pkl output.bin --sparse
 ### Python API
 
 ```python
+from pathlib import Path
+
 from fabulous_bit_gen import gen_bitstream
 
-gen_bitstream("input.fasm", "spec.pkl", "output.bin")
+gen_bitstream(Path("input.fasm"), Path("spec.pkl"), Path("output.bin"))
 # Optional: emit a sparse binary (.bin) bitstream (preserves frames with functional 0-bits)
-gen_bitstream("input.fasm", "spec.pkl", "output.bin", sparse=True)
+gen_bitstream(Path("input.fasm"), Path("spec.pkl"), Path("output.bin"), sparse=True)
 ```
 
 ## License

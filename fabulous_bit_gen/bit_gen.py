@@ -31,6 +31,7 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Literal, Required, TypedDict
 
 from fasm_toolkit import FasmFile, parse_file
 from loguru import logger
@@ -67,6 +68,52 @@ class CoordinateOrigin(StrEnum):
     BOTTOM_LEFT = "bottom_left"
 
 
+type TileFeatureBits = dict[str, dict[int, str]]
+"""Feature name to ``{bit index: "0" | "1"}`` for one tile."""
+
+
+class ArchSpecs(TypedDict, total=False):
+    """Bitstream wire-format keys; each falls back to its module default."""
+
+    FrameBitsPerRow: int
+    MaxFramesPerCol: int
+    SyncHeaderHex: str
+    FrameSelectWidth: int
+    DesyncBit: int
+    IncludeBorderRows: bool
+    FABulousVersion: str
+    MultiClkDomains: bool
+    CoordinateOrigin: str
+
+
+type ArchSpecKey = Literal[
+    "FrameBitsPerRow",
+    "MaxFramesPerCol",
+    "SyncHeaderHex",
+    "FrameSelectWidth",
+    "DesyncBit",
+    "IncludeBorderRows",
+    "FABulousVersion",
+    "MultiClkDomains",
+    "CoordinateOrigin",
+]
+
+
+class SpecFormatKeys(ArchSpecs, total=False):
+    """Format keys of a spec, read from ``ArchSpecs`` first, then the top level."""
+
+    ArchSpecs: ArchSpecs
+
+
+class BitstreamSpec(SpecFormatKeys, total=False):
+    """Unpickled FABulous bitstream spec, as FABulous gen_bitstream_spec writes it."""
+
+    TileMap: Required[dict[str, str]]
+    TileSpecs: Required[dict[str, TileFeatureBits]]
+    TileSpecs_No_Mask: Required[dict[str, TileFeatureBits]]
+    FrameMap: Required[dict[str, dict[int, str]]]
+
+
 _CARRY_MUX_ALIAS: dict[str, str] = {"I0mux": "IOmux", "IOmux": "I0mux"}
 """Both spellings of the LUT carry-in mux config bit, each mapped to the other."""
 
@@ -86,12 +133,12 @@ class BitstreamFormat:
     coordinate_origin: CoordinateOrigin = CoordinateOrigin.TOP_LEFT
 
 
-def _resolve_bitstream_format(spec_dict: dict) -> BitstreamFormat:
+def _resolve_bitstream_format(spec_dict: SpecFormatKeys) -> BitstreamFormat:
     """Resolve bitstream-format settings from spec dict once with fallbacks."""
 
-    def pick(key: str, default: int | str | bool) -> int | str | bool:
+    def pick(key: ArchSpecKey, default: int | str | bool) -> int | str | bool:
         """Return key from ArchSpecs, then spec_dict top level, then default."""
-        arch_specs = spec_dict.get("ArchSpecs", {})
+        arch_specs = spec_dict.get("ArchSpecs", ArchSpecs())
         if key in arch_specs:
             return arch_specs[key]
         if key in spec_dict:
@@ -159,7 +206,7 @@ def bitstring_to_bytes(s: str) -> bytes:
 
 def _apply_fasm_features(
     canonical_fasm: FasmFile,
-    spec_dict: dict,
+    spec_dict: BitstreamSpec,
     tile_bits: dict[str, list[int]],
     tile_bits_no_mask: dict[str, list[int]],
     bitstream_format: BitstreamFormat,
@@ -170,7 +217,7 @@ def _apply_fasm_features(
     ----------
     canonical_fasm : FasmFile
         Canonical FASM: one width-one, value-one feature per line.
-    spec_dict : dict
+    spec_dict : BitstreamSpec
         Must contain ``TileMap``, ``TileSpecs``, and ``TileSpecs_No_Mask``.
     tile_bits : dict[str, list[int]]
         Masked per-tile bit array, mutated in place.
@@ -305,7 +352,7 @@ def _compute_grid_size(tile_bits: dict[str, list[int]]) -> tuple[int, int]:
     """
     num_columns = 0
     num_rows = 0
-    tile_coord_re: re.Pattern = re.compile(r"X(\d+)Y(\d+)")
+    tile_coord_re: re.Pattern[str] = re.compile(r"X(\d+)Y(\d+)")
 
     for tile_key in tile_bits:
         coords_match = tile_coord_re.fullmatch(tile_key)
@@ -318,7 +365,7 @@ def _compute_grid_size(tile_bits: dict[str, list[int]]) -> tuple[int, int]:
 
 def _build_hdl_strings(
     tile_bits_no_mask: dict[str, list[int]],
-    spec_dict: dict,
+    spec_dict: BitstreamSpec,
     bitstream_format: BitstreamFormat,
 ) -> tuple[str, str]:
     """Build Verilog (.vh) and VHDL (.vhd) emulation bitstream constant strings.
@@ -330,7 +377,7 @@ def _build_hdl_strings(
     ----------
     tile_bits_no_mask : dict[str, list[int]]
         Unmasked per-tile bit arrays.
-    spec_dict : dict
+    spec_dict : BitstreamSpec
         Must contain ``TileMap`` and ``FrameMap``.
     bitstream_format : BitstreamFormat
         Supplies frame dimensions and ``include_border_rows``.
@@ -374,7 +421,7 @@ def _build_hdl_strings(
 
 def _build_csv_and_frame_data(
     tile_bits: dict[str, list[int]],
-    spec_dict: dict,
+    spec_dict: BitstreamSpec,
     num_rows: int,
     num_columns: int,
     bitstream_format: BitstreamFormat,
@@ -388,7 +435,7 @@ def _build_csv_and_frame_data(
     ----------
     tile_bits : dict[str, list[int]]
         Masked per-tile bit arrays.
-    spec_dict : dict
+    spec_dict : BitstreamSpec
         Must contain ``TileMap``.
     num_rows : int
         Total row count from ``_compute_grid_size``.
@@ -565,21 +612,21 @@ def _build_binary_bitstream(
 
 
 def gen_bitstream(
-    fasm_file: str,
-    spec_file: str,
-    bitstream_file: str,
+    fasm_file: str | Path,
+    spec_file: str | Path,
+    bitstream_file: str | Path,
     sparse: bool = False,
 ) -> None:
     """Generate bitstream outputs (.csv, .vh, .vhd, .bin) from a FASM file and spec.
 
     Parameters
     ----------
-    fasm_file : str
+    fasm_file : str | Path
         Path to the FASM file.
-    spec_file : str
+    spec_file : str | Path
         Path to the pickle spec file
         (``TileMap``, ``TileSpecs``, ``FrameMap``, ``ArchSpecs``, ...).
-    bitstream_file : str
+    bitstream_file : str | Path
         Base output path; extension is replaced for each output format.
     sparse : bool
         When ``True``, generate a sparse binary ``.bin`` bitstream that omits
@@ -594,14 +641,19 @@ def gen_bitstream(
         If the bitstream format is invalid or the grid exceeds
         ``FRAME_SELECT_WIDTH`` capacity.
     """
-    canonical_fasm = parse_file(fasm_file).canonical()
+    fasm_path, spec_path, output_base = (
+        Path(fasm_file),
+        Path(spec_file),
+        Path(bitstream_file),
+    )
+    canonical_fasm = parse_file(fasm_path).canonical()
     if not canonical_fasm:
         logger.warning(
             "FASM file contains no features; the generated bitstream will be all zeros."
         )
 
-    with Path(spec_file).open("rb") as f:
-        spec_dict = pickle.load(f)
+    with spec_path.open("rb") as f:
+        spec_dict: BitstreamSpec = pickle.load(f)
 
     bitstream_format = _resolve_bitstream_format(spec_dict)
 
@@ -646,15 +698,10 @@ def gen_bitstream(
         sparse=sparse,
     )
 
-    output_path = Path(bitstream_file)
-    with output_path.with_suffix(".csv").open("w") as f:
-        f.write(csv_str)
-    with output_path.with_suffix(".vh").open("w") as f:
-        f.write(verilog_str)
-    with output_path.with_suffix(".vhd").open("w") as f:
-        f.write(vhdl_str)
-    with output_path.with_suffix(".bin").open("wb") as f:
-        f.write(bitstream_bytes)
+    output_base.with_suffix(".csv").write_text(csv_str)
+    output_base.with_suffix(".vh").write_text(verilog_str)
+    output_base.with_suffix(".vhd").write_text(vhdl_str)
+    output_base.with_suffix(".bin").write_bytes(bitstream_bytes)
 
     if carry_mux_remaps:
         logger.warning(
