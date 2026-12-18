@@ -1,4 +1,4 @@
-"""Tests for genBitstream function with comprehensive mocking."""
+"""Tests for the gen_bitstream pipeline."""
 
 import copy
 import pickle
@@ -252,20 +252,21 @@ class TestGenBitstreamFasmProcessing:
         minimal_spec_dict,
         temp_output_dir,
     ) -> None:
-        """Feature with value=0 should set bit to 0."""
+        """A zero-valued feature configures nothing; the same feature set to 1 does."""
         spec_file = temp_output_dir / "spec.bin"
-        fasm_file = temp_output_dir / "test.fasm"
-        output_file = temp_output_dir / "output.bin"
-
-        fasm_file.write_text("X0Y1.W2MID7.A_I = 0\n")
-
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        gen_bitstream(fasm_file, spec_file, output_file)
+        def csv_for(fasm_text: str, name: str) -> str:
+            fasm_file = temp_output_dir / f"{name}.fasm"
+            fasm_file.write_text(fasm_text)
+            output_file = temp_output_dir / f"{name}.bin"
+            gen_bitstream(fasm_file, spec_file, output_file)
+            return output_file.with_suffix(".csv").read_text()
 
-        csv_path = output_file.with_suffix(".csv")
-        assert csv_path.exists()
+        empty = csv_for("", "empty")
+        assert csv_for("X0Y1.W2MID7.A_I = 0\n", "zero") == empty
+        assert csv_for("X0Y1.W2MID7.A_I\n", "one") != empty
 
     def test_empty_fasm_produces_zero_bitstream(
         self, minimal_spec_dict, temp_output_dir, mocker
@@ -1449,13 +1450,13 @@ class TestGenBitstreamVerilogOutput:
         assert "640'b" in vh_content
 
 
-class TestGenBitstreamNoneSetFeature:
-    """Tests for FasmLine with set_feature=None (comment/annotation lines)."""
+class TestGenBitstreamCommentLines:
+    """Tests for FASM comment lines, which carry no feature."""
 
     def test_fasm_line_with_none_set_feature_is_skipped(
         self, minimal_spec_dict, temp_output_dir
     ) -> None:
-        """FasmLine with set_feature=None should be silently skipped."""
+        """A comment line beside a feature is skipped."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
@@ -1473,7 +1474,7 @@ class TestGenBitstreamNoneSetFeature:
     def test_all_none_set_features_produces_zero_bitstream(
         self, minimal_spec_dict, temp_output_dir
     ) -> None:
-        """FASM with only None set_features (comments only) should succeed."""
+        """FASM with only comment lines produces outputs."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
