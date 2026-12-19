@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fasm import FasmLine, SetFasmFeature
 
 
 @pytest.fixture
@@ -118,93 +117,3 @@ def design(request: pytest.FixtureRequest, test_data_dir: Path) -> SimpleNamespa
             vhd=ref / "top.vhd",
         ),
     )
-
-
-@pytest.fixture
-def synthetic_fasm_lines() -> list[FasmLine]:
-    """Synthetic FASM lines for unit testing.
-
-    Returns list of FasmLine objects with set_features.
-    """
-    return [
-        FasmLine(
-            set_feature=SetFasmFeature(
-                feature="X0Y1.W2MID7.A_I",
-                start=None,
-                end=None,
-                value=1,
-                value_format=None,
-            ),
-            annotations=None,
-            comment=None,
-        ),
-        FasmLine(
-            set_feature=SetFasmFeature(
-                feature="X0Y1.GND0.A_T",
-                start=None,
-                end=None,
-                value=1,
-                value_format=None,
-            ),
-            annotations=None,
-            comment=None,
-        ),
-        FasmLine(
-            set_feature=SetFasmFeature(
-                feature="X1Y1.LUT4.INIT",
-                start=None,
-                end=None,
-                value=1,
-                value_format=None,
-            ),
-            annotations=None,
-            comment=None,
-        ),
-    ]
-
-
-@pytest.fixture
-def synthetic_fasm_lines_with_clk() -> list[FasmLine]:
-    """FASM lines including CLK feature (should be filtered)."""
-    return [
-        FasmLine(
-            set_feature=SetFasmFeature(
-                feature="X0Y1.W2MID7.A_I",
-                start=None,
-                end=None,
-                value=1,
-                value_format=None,
-            ),
-            annotations=None,
-            comment=None,
-        ),
-        FasmLine(
-            set_feature=SetFasmFeature(
-                feature="X0Y1.CLK.some_feature",
-                start=None,
-                end=None,
-                value=1,
-                value_format=None,
-            ),
-            annotations=None,
-            comment=None,
-        ),
-    ]
-
-
-@pytest.fixture
-def synthetic_fasm_lines_invalid_tile() -> list[FasmLine]:
-    """FASM lines with invalid tile location."""
-    return [
-        FasmLine(
-            set_feature=SetFasmFeature(
-                feature="X99Y99.W2MID7.A_I",
-                start=None,
-                end=None,
-                value=1,
-                value_format=None,
-            ),
-            annotations=None,
-            comment=None,
-        ),
-    ]

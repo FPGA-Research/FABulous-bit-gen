@@ -6,7 +6,7 @@ tests/
   unit/                     fast, isolated tests against synthetic data
     test_bit_gen_utility.py   bitstring_to_bytes and other helpers
     test_bitstream_layout.py  .bin/.csv/.vh/.vhd layout per geometry and border mode
-    test_cli.py               argparse / CLI entry point
+    test_cli.py               Typer CLI entry point
     test_genBitstream.py      gen_bitstream pipeline, ~23 test classes
   integration/              slow, end-to-end tests against real designs
     test_full_bitstream.py    runs gen_bitstream and checks output files
@@ -75,9 +75,6 @@ generate `.hex` output; these files are kept for context and future use.
 | `test_data_dir` | session | `Path` to `tests/test_data/` |
 | `real_spec_dict` | session | deserialized `bitStreamSpec.bin` |
 | `design` | session x3 | paths for one design (fasm + reference outputs) |
-| `synthetic_fasm_lines` | function | hand-crafted `FasmLine` list |
-| `synthetic_fasm_lines_with_clk` | function | includes a CLK line (filtered) |
-| `synthetic_fasm_lines_invalid_tile` | function | tile absent from spec |
 
 To add a new design, drop its files under `tests/test_data/<name>/` and
 add the directory name to the `_DESIGNS` list in `conftest.py`.
