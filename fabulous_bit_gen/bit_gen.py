@@ -1,614 +1,23 @@
-"""Bitstream generation utilities for FABulous FPGA fabrics.
+"""Pipeline from a FASM file and a spec pickle to .csv, .vh, .vhd and .bin."""
 
-Binary bitstream structure::
-
-    [ 20-byte sync header           ]
-    for each column (x = 0 ... num_columns-1):
-      for each frame (f = 0 ... MaxFramesPerCol-1):
-        [ frame-select word         ]  - addresses column + frame
-        [ frame data bytes          ]  - num_rows x ceil(FrameBitsPerRow/8) bytes
-    [ desync frame                  ]  - bit DESYNC_BIT set
-
-Frame-select word (FrameBitsPerRow-bit, big-endian) - default layout:
-  - Bits [31:27]: column index (FrameSelectWidth = 5 bits, normal binary order).
-  - Bits [26:21]: unused in the default configuration (always 0).
-  - Bit  [20]:    desync flag (desync_flag) - set only in the trailing desync frame.
-  - Bits [19:0]:  frame strobe - bit ``f`` set selects frame index ``f``
-                  (one-hot, supports up to 20 frames, indices 0-19).
-
-Frame data bytes:
-  Concatenation of FrameBitsPerRow configuration bits from each emitted row
-  of that column, south row first, bit-reversed per row, packed into bytes.
-  South row first is Y descending under ``CoordinateOrigin`` ``top_left``
-  (the default) and Y ascending under ``bottom_left``.
-  Emitted rows are interior-only by default, or all rows when
-  ``include_border_rows`` is enabled.
-"""
-
-import math
 import pickle
-import re
-from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
-from typing import Literal, Required, TypedDict
+from typing import TYPE_CHECKING
 
-from fasm_toolkit import FasmFile, parse_file
+from fasm_toolkit import parse_file
 from loguru import logger
 
-from fabulous_bit_gen.custom_exception import SpecMissMatch
-
-FRAME_BITS_PER_ROW: int = 32
-"""Default width of the both frame-select and frame-data words."""
-
-FRAME_SELECT_WIDTH: int = 5
-"""Width of the column-index field in the frame-select word."""
-
-MAX_FRAMES_PER_COL: int = 20
-"""Default number of one-hot frame strobe bits used per column."""
-
-SYNC_HEADER_HEX: str = "00AAFF01000000010000000000000000FAB0FAB1"
-"""Default FABulous sync header that opens every bitstream."""
-
-DESYNC_BIT: int = 20
-"""Bit position of the desync flag inside the frame-select word.
-
-Must be >= MaxFramesPerCol (outside frame strobe range)
-and < FRAME_BITS_PER_ROW - FRAME_SELECT_WIDTH (outside column-index field).
-"""
-
-FABULOUS_VERSION: str = "1.0"
-"""Default FABulous version string."""
-
-
-class CoordinateOrigin(StrEnum):
-    """Grid corner that holds tile coordinate X0Y0 in the spec and FASM."""
-
-    TOP_LEFT = "top_left"
-    BOTTOM_LEFT = "bottom_left"
-
-
-type TileFeatureBits = dict[str, dict[int, str]]
-"""Feature name to ``{bit index: "0" | "1"}`` for one tile."""
-
-
-class ArchSpecs(TypedDict, total=False):
-    """Bitstream wire-format keys; each falls back to its module default."""
-
-    FrameBitsPerRow: int
-    MaxFramesPerCol: int
-    SyncHeaderHex: str
-    FrameSelectWidth: int
-    DesyncBit: int
-    IncludeBorderRows: bool
-    FABulousVersion: str
-    MultiClkDomains: bool
-    CoordinateOrigin: str
-
-
-type ArchSpecKey = Literal[
-    "FrameBitsPerRow",
-    "MaxFramesPerCol",
-    "SyncHeaderHex",
-    "FrameSelectWidth",
-    "DesyncBit",
-    "IncludeBorderRows",
-    "FABulousVersion",
-    "MultiClkDomains",
-    "CoordinateOrigin",
-]
-
-
-class SpecFormatKeys(ArchSpecs, total=False):
-    """Format keys of a spec, read from ``ArchSpecs`` first, then the top level."""
-
-    ArchSpecs: ArchSpecs
-
-
-class BitstreamSpec(SpecFormatKeys, total=False):
-    """Unpickled FABulous bitstream spec, as FABulous gen_bitstream_spec writes it."""
-
-    TileMap: Required[dict[str, str]]
-    TileSpecs: Required[dict[str, TileFeatureBits]]
-    TileSpecs_No_Mask: Required[dict[str, TileFeatureBits]]
-    FrameMap: Required[dict[str, dict[int, str]]]
-
-
-_CARRY_MUX_ALIAS: dict[str, str] = {"I0mux": "IOmux", "IOmux": "I0mux"}
-"""Both spellings of the LUT carry-in mux config bit, each mapped to the other."""
-
-
-@dataclass(frozen=True)
-class BitstreamFormat:
-    """Typed bitstream wire-format settings resolved from spec/defaults."""
-
-    frame_bits_per_row: int
-    max_frames_per_col: int
-    sync_header_hex: str
-    frame_select_width: int
-    desync_bit: int
-    include_border_rows: bool = False
-    fabulous_version: str = "1.0"
-    multi_clk_domains: bool = False
-    coordinate_origin: CoordinateOrigin = CoordinateOrigin.TOP_LEFT
-
-
-def _resolve_bitstream_format(spec_dict: SpecFormatKeys) -> BitstreamFormat:
-    """Resolve bitstream-format settings from spec dict once with fallbacks."""
-
-    def pick(key: ArchSpecKey, default: int | str | bool) -> int | str | bool:
-        """Return key from ArchSpecs, then spec_dict top level, then default."""
-        arch_specs = spec_dict.get("ArchSpecs", ArchSpecs())
-        if key in arch_specs:
-            return arch_specs[key]
-        if key in spec_dict:
-            return spec_dict[key]
-        logger.debug(f"{key} missing in bitstream spec; using default {default!r}.")
-        return default
-
-    fmt = BitstreamFormat(
-        frame_bits_per_row=int(pick("FrameBitsPerRow", FRAME_BITS_PER_ROW)),
-        max_frames_per_col=int(pick("MaxFramesPerCol", MAX_FRAMES_PER_COL)),
-        sync_header_hex=str(pick("SyncHeaderHex", SYNC_HEADER_HEX)),
-        frame_select_width=int(pick("FrameSelectWidth", FRAME_SELECT_WIDTH)),
-        desync_bit=int(pick("DesyncBit", DESYNC_BIT)),
-        include_border_rows=bool(pick("IncludeBorderRows", False)),
-        fabulous_version=str(pick("FABulousVersion", FABULOUS_VERSION)),
-        multi_clk_domains=bool(pick("MultiClkDomains", False)),
-        coordinate_origin=CoordinateOrigin(
-            str(pick("CoordinateOrigin", CoordinateOrigin.TOP_LEFT))
-        ),
-    )
-
-    if fmt.frame_select_width + 1 > fmt.frame_bits_per_row:
-        raise ValueError(
-            f"FRAME_SELECT_WIDTH ({fmt.frame_select_width}) (+ 1 DESYNC_BIT) "
-            f"must be less than FRAME_BITS_PER_ROW ({fmt.frame_bits_per_row})"
-        )
-
-    selectable_frame_bits = fmt.frame_bits_per_row - fmt.frame_select_width
-    if fmt.max_frames_per_col > selectable_frame_bits:
-        raise ValueError(
-            f"MaxFramesPerCol ({fmt.max_frames_per_col}) exceeds "
-            "FRAME_BITS_PER_ROW minus FRAME_SELECT_WIDTH "
-            f"({selectable_frame_bits}): frame index would overlap the "
-            "column index bits"
-        )
-    if fmt.desync_bit < fmt.max_frames_per_col:
-        raise ValueError(
-            f"DESYNC_BIT ({fmt.desync_bit}) must be >= MaxFramesPerCol "
-            f"({fmt.max_frames_per_col}) so it does not overlap frame strobe bits"
-        )
-    if fmt.desync_bit >= selectable_frame_bits:
-        raise ValueError(
-            f"DESYNC_BIT ({fmt.desync_bit}) must be less than "
-            f"{selectable_frame_bits} so it does not overlap "
-            "the column select bits in the frame-select word"
-        )
-    return fmt
-
-
-def bitstring_to_bytes(s: str) -> bytes:
-    """Convert a binary string to big-endian bytes.
-
-    Parameters
-    ----------
-    s : str
-        Binary string, e.g. ``'10110101'``.
-
-    Returns
-    -------
-    bytes
-        Big-endian representation, padded to ``ceil(len(s) / 8)`` bytes.
-    """
-    return int(s, 2).to_bytes(math.ceil(len(s) / 8), byteorder="big")
-
-
-def _apply_fasm_features(
-    canonical_fasm: FasmFile,
-    spec_dict: BitstreamSpec,
-    tile_bits: dict[str, list[int]],
-    tile_bits_no_mask: dict[str, list[int]],
-    bitstream_format: BitstreamFormat,
-) -> tuple[int, dict[str, set[int]]]:
-    """Apply FASM features to tile bit arrays in place. Skips CLK features.
-
-    Parameters
-    ----------
-    canonical_fasm : FasmFile
-        Canonical FASM: one width-one, value-one feature per line.
-    spec_dict : BitstreamSpec
-        Must contain ``TileMap``, ``TileSpecs``, and ``TileSpecs_No_Mask``.
-    tile_bits : dict[str, list[int]]
-        Masked per-tile bit array, mutated in place.
-    tile_bits_no_mask : dict[str, list[int]]
-        Unmasked per-tile bit array, mutated in place.
-    bitstream_format : BitstreamFormat
-        Resolved format settings; version is used to apply compatibility fixes.
-
-    Returns
-    -------
-    tuple[int, dict[str, set[int]]]
-        ``(carry_mux_remaps, touched_bits)`` where ``carry_mux_remaps`` is the
-        number of features remapped between the I0mux and IOmux spellings, and
-        ``touched_bits`` maps each tile location to the set of masked bit
-        indices written by FASM features (regardless of bit value).
-
-    Raises
-    ------
-    SpecMissMatch
-        If a tile location or feature name is missing from the spec.
-    """
-    # Track which bit indices have already been written for each tile so that
-    # overwrites are detected regardless of the bit value.
-    touched_bits: dict[str, set[int]] = {tile: set() for tile in tile_bits}
-    touched_bits_no_mask: dict[str, set[int]] = {
-        tile: set() for tile in tile_bits_no_mask
-    }
-    carry_mux_remaps = 0
-
-    for feature in canonical_fasm.features():
-        feature_str = feature.to_string()
-        if "CLK" in feature_str and not bitstream_format.multi_clk_domains:
-            continue
-
-        feature_parts = feature_str.split(".")
-        if len(feature_parts) < 3:
-            raise SpecMissMatch(
-                f"Feature '{feature_str}' has fewer than 3 dot-separated parts"
-            )
-        if len(feature_parts) > 3:
-            logger.warning(
-                f"Feature '{feature_str}' has {len(feature_parts)} dot-separated "
-                "parts; only the first three are used - trailing parts are ignored."
-            )
-        tile_loc = feature_parts[0]
-        feature_name = ".".join((feature_parts[1], feature_parts[2]))
-
-        if tile_loc not in spec_dict["TileMap"]:
-            raise SpecMissMatch(
-                f"Tile location {tile_loc} not found in the bitstream spec"
-            )
-
-        if tile_loc not in spec_dict["TileSpecs"]:
-            raise SpecMissMatch(f"Tile location '{tile_loc}' not found in TileSpecs")
-
-        tile_spec = spec_dict["TileSpecs"][tile_loc]
-        spec_feature_name = feature_name
-
-        # The LUT carry-in mux bit is spelled I0mux (digit zero) by nextpnr since
-        # YosysHQ/nextpnr@ca74f47c3f and IOmux before; fabric templates before
-        # FPGA-Research/FABulous#1132 also say IOmux. Either side can be old,
-        # independent of FABulousVersion, so accept both spellings both ways.
-        if feature_name not in tile_spec and feature_parts[2] in _CARRY_MUX_ALIAS:
-            candidate = f"{feature_parts[1]}.{_CARRY_MUX_ALIAS[feature_parts[2]]}"
-            if candidate in tile_spec:
-                logger.debug(f"Remapping feature '{feature_name}' -> '{candidate}'")
-                carry_mux_remaps += 1
-                spec_feature_name = candidate
-
-        if spec_feature_name in tile_spec:
-            if tile_spec[spec_feature_name]:
-                for bit_idx, bit_val in tile_spec[spec_feature_name].items():
-                    new_val = int(bit_val)
-                    if bit_idx in touched_bits[tile_loc]:
-                        logger.warning(
-                            f"Bit {bit_idx} of tile {tile_loc} is being overwritten "
-                            f"by feature {feature_name} "
-                            f"(old value: {tile_bits[tile_loc][bit_idx]}, "
-                            f"new value: {new_val})"
-                        )
-                    touched_bits[tile_loc].add(bit_idx)
-                    tile_bits[tile_loc][bit_idx] = new_val
-                if tile_loc not in spec_dict["TileSpecs_No_Mask"]:
-                    raise SpecMissMatch(
-                        f"Tile location '{tile_loc}' not found in TileSpecs_No_Mask"
-                    )
-                no_mask_spec = spec_dict["TileSpecs_No_Mask"][tile_loc]
-                if spec_feature_name not in no_mask_spec:
-                    raise SpecMissMatch(
-                        f"Feature '{feature_name}' of tile '{tile_loc}' missing "
-                        "from TileSpecs_No_Mask"
-                    )
-                for bit_idx, bit_val in no_mask_spec[spec_feature_name].items():
-                    new_val = int(bit_val)
-                    if bit_idx in touched_bits_no_mask[tile_loc]:
-                        logger.warning(
-                            f"Bit {bit_idx} of tile {tile_loc} is being overwritten "
-                            f"in the unmasked bitstream by feature {feature_name} "
-                            f"(old value: {tile_bits_no_mask[tile_loc][bit_idx]}, "
-                            f"new value: {new_val})"
-                        )
-                    touched_bits_no_mask[tile_loc].add(bit_idx)
-                    tile_bits_no_mask[tile_loc][bit_idx] = new_val
-        else:
-            tile_type = spec_dict["TileMap"][tile_loc]
-            raise SpecMissMatch(
-                f"Tile type: {tile_type}\n"
-                f"with location {tile_loc} and \n"
-                f"Feature: {feature_name}\n"
-                "found in fasm file was not found in the bitstream spec"
-            )
-    return carry_mux_remaps, touched_bits
-
-
-def _compute_grid_size(tile_bits: dict[str, list[int]]) -> tuple[int, int]:
-    """Compute grid dimensions from XnYm tile keys (one-based counts).
-
-    Parameters
-    ----------
-    tile_bits : dict[str, list[int]]
-        Per-tile bit arrays keyed by tile location strings (e.g. ``'X0Y1'``).
-
-    Returns
-    -------
-    tuple[int, int]
-        ``(num_columns, num_rows)``.
-
-    Raises
-    ------
-    ValueError
-        If any tile key does not match the ``XnYm`` format.
-    """
-    num_columns = 0
-    num_rows = 0
-    tile_coord_re: re.Pattern[str] = re.compile(r"X(\d+)Y(\d+)")
-
-    for tile_key in tile_bits:
-        coords_match = tile_coord_re.fullmatch(tile_key)
-        if coords_match is None:
-            raise ValueError(f"Tile key '{tile_key}' does not match XnYm format")
-        num_columns = max(int(coords_match.group(1)) + 1, num_columns)
-        num_rows = max(int(coords_match.group(2)) + 1, num_rows)
-    return num_columns, num_rows
-
-
-def _build_hdl_strings(
-    tile_bits_no_mask: dict[str, list[int]],
-    spec_dict: BitstreamSpec,
-    bitstream_format: BitstreamFormat,
-) -> tuple[str, str]:
-    """Build Verilog (.vh) and VHDL (.vhd) emulation bitstream constant strings.
-
-    One define/constant per non-NULL tile; bit vector in descending index order
-    (MSB first) as required by both HDL formats.
-
-    Parameters
-    ----------
-    tile_bits_no_mask : dict[str, list[int]]
-        Unmasked per-tile bit arrays.
-    spec_dict : BitstreamSpec
-        Must contain ``TileMap`` and ``FrameMap``.
-    bitstream_format : BitstreamFormat
-        Supplies frame dimensions and ``include_border_rows``.
-
-    Returns
-    -------
-    tuple[str, str]
-        ``(verilog_str, vhdl_str)``.
-    """
-    total_bits = (
-        bitstream_format.max_frames_per_col * bitstream_format.frame_bits_per_row
-    )
-
-    verilog_str = ""
-    vhdl_str = (
-        "library IEEE;\nuse IEEE.STD_LOGIC_1164.ALL;\n\npackage emulate_bitstream is\n"
-    )
-    for tile_key, bits in tile_bits_no_mask.items():
-        tile_type = spec_dict["TileMap"][tile_key]
-        frame_map_entry = spec_dict["FrameMap"].get(tile_type, {})
-        if tile_type == "NULL" or (
-            len(frame_map_entry) == 0 and not bitstream_format.include_border_rows
-        ):
-            continue
-
-        verilog_str += f"// {tile_key}, {tile_type}\n"
-        verilog_str += f"`define Tile_{tile_key}_Emulate_Bitstream {total_bits}'b"
-
-        vhdl_str += f"--{tile_key}, {tile_type}\n"
-        vhdl_str += (
-            f"constant Tile_{tile_key}_Emulate_Bitstream : std_logic_vector("
-            f'{total_bits}-1 downto 0) := "'
-        )
-
-        bit_vec = "".join(map(str, reversed(bits)))
-        verilog_str += bit_vec + "\n"
-        vhdl_str += bit_vec + '";\n'
-    vhdl_str += "end package emulate_bitstream;"
-    return verilog_str, vhdl_str
-
-
-def _build_csv_and_frame_data(
-    tile_bits: dict[str, list[int]],
-    spec_dict: BitstreamSpec,
-    num_rows: int,
-    num_columns: int,
-    bitstream_format: BitstreamFormat,
-    touched_bits: dict[str, set[int]] | None = None,
-) -> tuple[str, list[list[bytes]], set[tuple[int, int]]]:
-    """Build the CSV output string, frame byte arrays, and active frame set.
-
-    Border rows (top/bottom) are excluded by default per FABulous convention.
-
-    Parameters
-    ----------
-    tile_bits : dict[str, list[int]]
-        Masked per-tile bit arrays.
-    spec_dict : BitstreamSpec
-        Must contain ``TileMap``.
-    num_rows : int
-        Total row count from ``_compute_grid_size``.
-    num_columns : int
-        Total column count from ``_compute_grid_size``.
-    bitstream_format : BitstreamFormat
-        Supplies frame dimensions and ``include_border_rows``.
-    touched_bits : dict[str, set[int]] | None
-        Optional per-tile sets of masked bit indices written by FASM features.
-        Used to compute which ``(col, frame_idx)`` pairs received functional
-        configuration bits on emitted rows.
-
-    Returns
-    -------
-    tuple[str, list[list[bytes]], set[tuple[int, int]]]
-        ``(csv_str, bit_array, active_frames)`` where ``bit_array[col][frame]``
-        holds the packed bytes for binary assembly and ``active_frames`` holds
-        all ``(col, frame_idx)`` pairs touched by FASM features on emitted rows.
-
-    Raises
-    ------
-    SpecMissMatch
-        If a non-NULL tile key is missing from the initialized tile bits.
-    """
-    csv_str = ""
-    bit_array = [
-        [b"" for _ in range(bitstream_format.max_frames_per_col)]
-        for _ in range(num_columns)
-    ]
-    active_frames: set[tuple[int, int]] = set()
-
-    if bitstream_format.include_border_rows:
-        logger.info("Border rows included in bitstream.")
-        ascending_y = range(num_rows)
-    else:
-        logger.info("Border rows excluded from bitstream (default).")
-        ascending_y = range(1, num_rows - 1)
-
-    if bitstream_format.coordinate_origin is CoordinateOrigin.BOTTOM_LEFT:
-        south_to_north = ascending_y
-    else:
-        south_to_north = ascending_y[::-1]
-
-    for y in south_to_north:
-        for x in range(num_columns):
-            tile_key = f"X{x}Y{y}"
-            tile_type = spec_dict["TileMap"].get(tile_key, "NULL")
-
-            tile_csv = f"{tile_key},{tile_type},{x},{y}\n"
-
-            if tile_type != "NULL" and touched_bits is not None:
-                for bit_idx in touched_bits.get(tile_key, ()):
-                    frame_idx = bit_idx // bitstream_format.frame_bits_per_row
-                    active_frames.add((x, frame_idx))
-
-            for frame_idx in range(bitstream_format.max_frames_per_col):
-                if tile_type == "NULL":
-                    frame_bits = "0" * bitstream_format.frame_bits_per_row
-                else:
-                    if tile_key not in tile_bits:
-                        raise SpecMissMatch(
-                            "Tile location "
-                            f"'{tile_key}' missing from initialized tile bits"
-                        )
-                    # Slice this frame's bits from the flat per-tile array and
-                    # bit-reverse: the spec stores bits in frame-ascending order
-                    # but we need them reversed within each row.
-                    offset = bitstream_format.frame_bits_per_row * frame_idx
-                    raw = tile_bits[tile_key][
-                        offset : offset + bitstream_format.frame_bits_per_row
-                    ]
-                    frame_bits = "".join(map(str, raw))[::-1]
-
-                tile_csv += (
-                    f"frame{frame_idx},{frame_idx},"
-                    f"{bitstream_format.frame_bits_per_row},{frame_bits}\n"
-                )
-
-                bit_array[x][frame_idx] += bitstring_to_bytes(frame_bits)
-
-            csv_str += tile_csv + "\n"
-
-    return csv_str, bit_array, active_frames
-
-
-def _build_binary_bitstream(
-    bit_array: list[list[bytes]],
-    num_columns: int,
-    bitstream_format: BitstreamFormat,
-    active_frames: set[tuple[int, int]] | None = None,
-    sparse: bool = False,
-) -> bytes:
-    """Assemble binary bitstream: sync header + frame-select/data pairs + desync frame.
-
-    Parameters
-    ----------
-    bit_array : list[list[bytes]]
-        Packed frame bytes indexed as ``bit_array[col][frame]``.
-    num_columns : int
-        Total number of columns in the grid.
-    bitstream_format : BitstreamFormat
-        Wire-format settings.
-    active_frames : set[tuple[int, int]] | None
-        Set of ``(col, frame_idx)`` pairs touched by FASM features. Required
-        when ``sparse`` is ``True``.
-    sparse : bool
-        When ``True``, omit untouched frames (frames not in ``active_frames``)
-        from the binary output while preserving all touched frames even if their
-        functional bit values are zero. Defaults to ``False``.
-
-    Returns
-    -------
-    bytes
-        Complete binary bitstream.
-
-    Raises
-    ------
-    ValueError
-        If ``sparse`` is ``True`` and ``active_frames`` is ``None``.
-    """
-    if sparse and active_frames is None:
-        raise ValueError("active_frames must be provided when sparse=True")
-
-    # Add sync header at the start
-    bitstream = bytes.fromhex(bitstream_format.sync_header_hex)
-
-    total_frames = 0
-    written_frames = 0
-    # Add one (frame-select word + frame data) pair per frame per column.
-    for col in range(num_columns):
-        for frame_idx, frame_data in enumerate(bit_array[col]):
-            total_frames += 1
-            if (
-                sparse
-                and active_frames is not None
-                and (col, frame_idx) not in active_frames
-            ):
-                continue
-            written_frames += 1
-            # Frame-select word: column in top bits (address),
-            # frame as one-hot bit (select).
-            frame_select_word = (
-                col
-                << (
-                    bitstream_format.frame_bits_per_row
-                    - bitstream_format.frame_select_width
-                )
-            ) | (1 << frame_idx)
-            bitstream += frame_select_word.to_bytes(
-                math.ceil(bitstream_format.frame_bits_per_row / 8), byteorder="big"
-            )
-            # Frame data: packed config bits for this column/frame across all rows
-            bitstream += frame_data
-
-    if sparse:
-        omitted_frames = total_frames - written_frames
-        logger.info(
-            f"Sparse bitstream: wrote {written_frames}/{total_frames} touched "
-            f"frames (omitted {omitted_frames})."
-        )
-        if active_frames:
-            frames_by_col: dict[int, list[int]] = {}
-            for col, frame_idx in sorted(active_frames):
-                frames_by_col.setdefault(col, []).append(frame_idx)
-            for col, frames in frames_by_col.items():
-                logger.debug(f"  Column {col} active frames: {frames}")
-
-    # Desync frame signals end-of-bitstream.
-    desync_frame = (1 << bitstream_format.desync_bit).to_bytes(
-        math.ceil(bitstream_format.frame_bits_per_row / 8), byteorder="big"
-    )
-    bitstream += desync_frame
-    return bitstream
+from fabulous_bit_gen.bitstream_format import resolve_bitstream_format
+from fabulous_bit_gen.fasm_features import apply_fasm_features
+from fabulous_bit_gen.frames import (
+    build_binary_bitstream,
+    build_csv_and_frame_data,
+    compute_grid_size,
+)
+from fabulous_bit_gen.hdl import build_hdl_strings
+
+if TYPE_CHECKING:
+    from fabulous_bit_gen.spec import BitstreamSpec
 
 
 def gen_bitstream(
@@ -655,7 +64,7 @@ def gen_bitstream(
     with spec_path.open("rb") as f:
         spec_dict: BitstreamSpec = pickle.load(f)
 
-    bitstream_format = _resolve_bitstream_format(spec_dict)
+    bitstream_format = resolve_bitstream_format(spec_dict)
 
     # initialized zero-filled bit arrays for masked and unmasked bitstreams
     total_bits = (
@@ -664,11 +73,11 @@ def gen_bitstream(
     tile_bits = {tile: [0] * total_bits for tile in spec_dict["TileMap"]}
     tile_bits_no_mask = {tile: [0] * total_bits for tile in spec_dict["TileMap"]}
 
-    carry_mux_remaps, touched_bits = _apply_fasm_features(
+    carry_mux_remaps, touched_bits = apply_fasm_features(
         canonical_fasm, spec_dict, tile_bits, tile_bits_no_mask, bitstream_format
     )
 
-    num_columns, num_rows = _compute_grid_size(tile_bits)
+    num_columns, num_rows = compute_grid_size(tile_bits)
     max_addressable_columns = 2**bitstream_format.frame_select_width
     if num_columns > max_addressable_columns:
         raise ValueError(
@@ -677,12 +86,12 @@ def gen_bitstream(
             f"{max_addressable_columns}: column index would overflow "
             "the frame-select word"
         )
-    verilog_str, vhdl_str = _build_hdl_strings(
+    verilog_str, vhdl_str = build_hdl_strings(
         tile_bits_no_mask,
         spec_dict,
         bitstream_format,
     )
-    csv_str, bit_array, active_frames = _build_csv_and_frame_data(
+    csv_str, bit_array, active_frames = build_csv_and_frame_data(
         tile_bits,
         spec_dict,
         num_rows,
@@ -690,7 +99,7 @@ def gen_bitstream(
         bitstream_format,
         touched_bits=touched_bits,
     )
-    bitstream_bytes = _build_binary_bitstream(
+    bitstream_bytes = build_binary_bitstream(
         bit_array,
         num_columns,
         bitstream_format,
@@ -711,5 +120,4 @@ def gen_bitstream(
         )
 
 
-# Keep backwards-compatible function name
 genBitstream = gen_bitstream
