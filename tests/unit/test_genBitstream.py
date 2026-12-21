@@ -455,28 +455,9 @@ class TestGenBitstreamVersionCompat:
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature=feature, start=None, end=None, value=1, value_format=None
-                ),
-                annotations=None,
-                comment=None,
-            )
-        ]
+        fasm_file.write_text(f"{feature}\n")
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="x")
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=lambda f: f.feature,
-        )
         mock_logger = mocker.patch("fabulous_bit_gen.bit_gen.logger")
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
         return mock_logger
@@ -530,47 +511,17 @@ class TestGenBitstreamErrorHandling:
     """Tests for error handling in genBitstream."""
 
     def test_tile_location_not_in_spec_raises_specmissmatch(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Invalid tile location should raise SpecMissMatch."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X99Y99.W2MID7.A_I",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X99Y99.W2MID7.A_I\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         with pytest.raises(SpecMissMatch) as exc_info:
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
@@ -578,47 +529,17 @@ class TestGenBitstreamErrorHandling:
         assert "X99Y99" in str(exc_info.value)
 
     def test_feature_not_in_tile_specs_raises_specmissmatch(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Invalid feature for valid tile should raise SpecMissMatch."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.UNKNOWN.FEATURE",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.UNKNOWN.FEATURE\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         with pytest.raises(SpecMissMatch) as exc_info:
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
@@ -626,47 +547,17 @@ class TestGenBitstreamErrorHandling:
         assert "UNKNOWN.FEATURE" in str(exc_info.value)
 
     def test_specmissmatch_error_message_format(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """SpecMissMatch should include tile type, location, and feature."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.INVALID.FEATURE",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.INVALID.FEATURE\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         with pytest.raises(SpecMissMatch) as exc_info:
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
@@ -679,17 +570,13 @@ class TestGenBitstreamErrorHandling:
 class TestGenBitstreamFaultCases:
     """Tests for fault cases and error conditions."""
 
-    def test_spec_file_not_found(self, temp_output_dir, mocker) -> None:
+    def test_spec_file_not_found(self, temp_output_dir) -> None:
         """Missing spec file should raise FileNotFoundError."""
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
         spec_file = temp_output_dir / "nonexistent.bin"
 
         fasm_file.write_text("")
-
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
 
         with pytest.raises(FileNotFoundError):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
@@ -706,7 +593,7 @@ class TestGenBitstreamFaultCases:
         with pytest.raises(FileNotFoundError):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
-    def test_corrupted_pickle_spec_file(self, temp_output_dir, mocker) -> None:
+    def test_corrupted_pickle_spec_file(self, temp_output_dir) -> None:
         """Corrupted pickle file should raise pickle.UnpicklingError."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
@@ -716,14 +603,10 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             f.write(b"corrupted pickle data")
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
-
         with pytest.raises(pickle.UnpicklingError):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
-    def test_empty_spec_dict(self, temp_output_dir, mocker) -> None:
+    def test_empty_spec_dict(self, temp_output_dir) -> None:
         """Empty spec dict should raise KeyError."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
@@ -733,14 +616,10 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             pickle.dump({}, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
-
         with pytest.raises(KeyError):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
-    def test_spec_dict_missing_archspecs(self, temp_output_dir, mocker) -> None:
+    def test_spec_dict_missing_archspecs(self, temp_output_dir) -> None:
         """Spec dict missing ArchSpecs should use default fallback values."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
@@ -757,14 +636,10 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             pickle.dump(incomplete_spec, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
-
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
         assert output_file.exists()
 
-    def test_spec_dict_missing_tilemap(self, temp_output_dir, mocker) -> None:
+    def test_spec_dict_missing_tilemap(self, temp_output_dir) -> None:
         """Spec dict missing TileMap should raise KeyError."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
@@ -781,31 +656,15 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             pickle.dump(incomplete_spec, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
-
         with pytest.raises(KeyError):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
-    def test_spec_dict_missing_tilespecs(self, temp_output_dir, mocker) -> None:
+    def test_spec_dict_missing_tilespecs(self, temp_output_dir) -> None:
         """Spec dict missing TileSpecs should raise KeyError."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.W2MID7.A_I",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            )
-        ]
+        fasm_file.write_text("X0Y1.W2MID7.A_I\n")
 
         incomplete_spec = {
             "ArchSpecs": {"MaxFramesPerCol": 20, "FrameBitsPerRow": 32},
@@ -814,25 +673,13 @@ class TestGenBitstreamFaultCases:
             "FrameMap": {},
         }
 
-        fasm_file.write_text("")
         with spec_file.open("wb") as f:
             pickle.dump(incomplete_spec, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string",
-            return_value="canonical_string",
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
 
         with pytest.raises(KeyError):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
-    def test_spec_dict_missing_framemap(self, temp_output_dir, mocker) -> None:
+    def test_spec_dict_missing_framemap(self, temp_output_dir) -> None:
         """Spec dict missing FrameMap should raise KeyError."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
@@ -849,14 +696,10 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             pickle.dump(incomplete_spec, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
-
         with pytest.raises(KeyError):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
-    def test_archspecs_missing_maxframespercol(self, temp_output_dir, mocker) -> None:
+    def test_archspecs_missing_maxframespercol(self, temp_output_dir) -> None:
         """ArchSpecs missing MaxFramesPerCol should use fallback value."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
@@ -874,14 +717,10 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             pickle.dump(incomplete_spec, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
-
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
         assert output_file.exists()
 
-    def test_archspecs_missing_framebitsperrow(self, temp_output_dir, mocker) -> None:
+    def test_archspecs_missing_framebitsperrow(self, temp_output_dir) -> None:
         """ArchSpecs missing FrameBitsPerRow should use fallback value."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
@@ -898,10 +737,6 @@ class TestGenBitstreamFaultCases:
         fasm_file.write_text("")
         with spec_file.open("wb") as f:
             pickle.dump(incomplete_spec, f)
-
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
         assert output_file.exists()
@@ -989,7 +824,7 @@ class TestGenBitstreamFaultCases:
             )
 
     def test_genbitstream_raises_when_grid_wider_than_frame_select_width(
-        self, temp_output_dir, mocker
+        self, temp_output_dir
     ) -> None:
         """Grid with more columns than FRAME_SELECT_WIDTH can address should raise."""
         # FRAME_SELECT_WIDTH=2 -> max 4 columns; grid has 5 (X0-X4)
@@ -1009,65 +844,34 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file = temp_output_dir / "test.fasm"
+        fasm_file.write_text("")
 
         with pytest.raises(ValueError, match="columns.*FRAME_SELECT_WIDTH"):
             gen_bitstream(
-                str(temp_output_dir / "test.fasm"),
+                str(fasm_file),
                 str(spec_file),
                 str(temp_output_dir / "output.bin"),
             )
 
     def test_feature_with_insufficient_parts(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Feature with less than 3 parts should raise IndexError."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.ONLYONEPART",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.ONLYONEPART\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         with pytest.raises(SpecMissMatch, match="fewer than 3 dot-separated parts"):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
     def test_tile_coord_invalid_format(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Tile coordinate that doesn't match XnYm pattern raises ValueError."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1082,9 +886,7 @@ class TestGenBitstreamFaultCases:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict_with_invalid, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         with pytest.raises(ValueError, match="XnYm format"):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
@@ -1094,47 +896,17 @@ class TestGenBitstreamEdgeCases:
     """Edge case tests for genBitstream function."""
 
     def test_feature_name_with_more_than_three_parts(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Feature with 4+ parts should only use first 3."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.W2MID7.A_I.EXTRA",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.W2MID7.A_I.EXTRA\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1143,47 +915,17 @@ class TestGenBitstreamEdgeCases:
         assert "X0Y1" in csv_content
 
     def test_feature_containing_clk_substring(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Feature containing 'CLK' substring should be filtered."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.ACLK_BUFFER.enable",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.ACLK_BUFFER.enable\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1191,7 +933,7 @@ class TestGenBitstreamEdgeCases:
         # CLK-substring feature filtered (would raise SpecMissMatch if not)
         assert "X0Y1" in csv_content
 
-    def test_large_grid_dimensions(self, temp_output_dir, mocker) -> None:
+    def test_large_grid_dimensions(self, temp_output_dir) -> None:
         """Test with large grid (many tiles)."""
         spec_dict = {
             "ArchSpecs": {"MaxFramesPerCol": 20, "FrameBitsPerRow": 32},
@@ -1211,16 +953,14 @@ class TestGenBitstreamEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
         assert output_file.exists()
 
     def test_tile_with_leading_zeros_in_coords_is_treated_as_sparse_grid(
-        self, temp_output_dir, mocker
+        self, temp_output_dir
     ) -> None:
         """Leading-zero tile keys should not crash frame/CSV generation."""
         spec_dict = {
@@ -1239,14 +979,12 @@ class TestGenBitstreamEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
         assert output_file.exists()
 
-    def test_single_column_grid(self, temp_output_dir, mocker) -> None:
+    def test_single_column_grid(self, temp_output_dir) -> None:
         """Grid with single column should work."""
         spec_dict = {
             "ArchSpecs": {"MaxFramesPerCol": 20, "FrameBitsPerRow": 32},
@@ -1264,15 +1002,13 @@ class TestGenBitstreamEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
         assert output_file.exists()
 
-    def test_feature_with_empty_bit_mapping(self, temp_output_dir, mocker) -> None:
+    def test_feature_with_empty_bit_mapping(self, temp_output_dir) -> None:
         """Feature with empty bit mapping dictionary should not crash."""
         spec_dict = {
             "ArchSpecs": {"MaxFramesPerCol": 20, "FrameBitsPerRow": 32},
@@ -1287,40 +1023,10 @@ class TestGenBitstreamEdgeCases:
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.EMPTY.FEATURE",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.EMPTY.FEATURE\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
