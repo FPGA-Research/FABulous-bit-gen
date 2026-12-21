@@ -10,6 +10,7 @@ import pytest
 
 from fabulous_bit_gen.bit_gen import gen_bitstream
 from fabulous_bit_gen.custom_exception import SpecMissMatch
+from tests.outputs import csv_frames, verilog_vectors, vhdl_vectors
 
 TILE_MAP: dict[str, str] = {
     "X0Y0": "S_TERM",
@@ -63,6 +64,13 @@ DEFAULT_GEOMETRY = Geometry(
 )
 NARROW_GEOMETRY = Geometry(
     frame_bits_per_row=16,
+    max_frames_per_col=4,
+    frame_select_width=4,
+    desync_bit=7,
+    sync_header_hex="A1B2C3D4",
+)
+WIDE_GEOMETRY = Geometry(
+    frame_bits_per_row=72,
     max_frames_per_col=4,
     frame_select_width=4,
     desync_bit=7,
@@ -168,39 +176,10 @@ def expected_tile_vectors(geometry: Geometry) -> dict[str, str]:
     }
 
 
-def csv_frames(csv: str) -> dict[tuple[str, int], str]:
-    frames: dict[tuple[str, int], str] = {}
-    tile_key = ""
-    for fields in (line.split(",") for line in csv.splitlines() if line):
-        if fields[0].startswith("frame"):
-            frames[(tile_key, int(fields[1]))] = fields[3]
-        else:
-            tile_key = fields[0]
-    return frames
-
-
-def hdl_tile_name(identifier: str) -> str:
-    return identifier.removeprefix("Tile_").removesuffix("_Emulate_Bitstream")
-
-
-def verilog_vectors(verilog: str) -> dict[str, str]:
-    return {
-        hdl_tile_name(name): value.split("'b")[1]
-        for _, name, value in (
-            line.split() for line in verilog.splitlines() if line.startswith("`define")
-        )
-    }
-
-
-def vhdl_vectors(vhdl: str) -> dict[str, str]:
-    return {
-        hdl_tile_name(line.split()[1]): line.split('"')[1]
-        for line in vhdl.splitlines()
-        if line.startswith("constant")
-    }
-
-
-@pytest.fixture(params=[DEFAULT_GEOMETRY, NARROW_GEOMETRY], ids=["default", "narrow"])
+@pytest.fixture(
+    params=[DEFAULT_GEOMETRY, NARROW_GEOMETRY, WIDE_GEOMETRY],
+    ids=["default", "narrow", "wide"],
+)
 def geometry(request: pytest.FixtureRequest) -> Geometry:
     return request.param
 

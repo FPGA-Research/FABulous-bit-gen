@@ -2,7 +2,13 @@
 
 import pytest
 
-from fabulous_bit_gen.frames import bitstring_to_bytes
+from fabulous_bit_gen.bitstream_format import resolve_bitstream_format
+from fabulous_bit_gen.custom_exception import SpecMissMatch
+from fabulous_bit_gen.frames import (
+    bitstring_to_bytes,
+    build_binary_bitstream,
+    build_csv_and_frame_data,
+)
 
 
 class TestBitstringToBytes:
@@ -179,3 +185,29 @@ class TestBitstringToBytesEdgeCases:
         """Test string with length just over byte boundary."""
         result = bitstring_to_bytes("111111111")
         assert len(result) == 2
+
+
+def test_frame_data_raises_for_tile_without_initialised_bits() -> None:
+    with pytest.raises(SpecMissMatch, match="X0Y1"):
+        build_csv_and_frame_data(
+            tile_bits={},
+            spec_dict={
+                "TileMap": {"X0Y1": "W_IO"},
+                "TileSpecs": {},
+                "TileSpecs_No_Mask": {},
+                "FrameMap": {},
+            },
+            num_rows=3,
+            num_columns=1,
+            bitstream_format=resolve_bitstream_format({}),
+        )
+
+
+def test_sparse_binary_raises_without_active_frames() -> None:
+    with pytest.raises(ValueError, match="active_frames"):
+        build_binary_bitstream(
+            bit_array=[],
+            num_columns=0,
+            bitstream_format=resolve_bitstream_format({}),
+            sparse=True,
+        )
