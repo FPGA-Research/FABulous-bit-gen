@@ -318,7 +318,7 @@ class TestGenBitstreamFasmProcessing:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        mock_logger = mocker.patch("fabulous_bit_gen.bit_gen.logger")
+        mock_logger = mocker.patch("fabulous_bit_gen.fasm_features.logger")
 
         gen_bitstream(fasm_file, spec_file, output_file)
         return mock_logger
