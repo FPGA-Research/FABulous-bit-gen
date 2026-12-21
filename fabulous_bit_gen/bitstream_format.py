@@ -5,7 +5,7 @@ from enum import StrEnum
 
 from loguru import logger
 
-from fabulous_bit_gen.spec import ArchSpecKey, ArchSpecs, SpecFormatKeys
+from fabulous_bit_gen.spec import ArchSpecs, SpecFormatKeys
 
 FRAME_BITS_PER_ROW: int = 32
 """Default width of the both frame-select and frame-data words."""
@@ -42,6 +42,20 @@ class CoordinateOrigin(StrEnum):
     BOTTOM_LEFT = "bottom_left"
 
 
+DEFAULT_ARCH_SPECS: ArchSpecs = {
+    "FrameBitsPerRow": FRAME_BITS_PER_ROW,
+    "MaxFramesPerCol": MAX_FRAMES_PER_COL,
+    "SyncHeaderHex": SYNC_HEADER_HEX,
+    "FrameSelectWidth": FRAME_SELECT_WIDTH,
+    "DesyncBit": DESYNC_BIT,
+    "IncludeBorderRows": False,
+    "FABulousVersion": FABULOUS_VERSION,
+    "MultiClkDomains": False,
+    "CoordinateOrigin": CoordinateOrigin.TOP_LEFT,
+}
+"""Wire-format value used for each key that the spec leaves out."""
+
+
 @dataclass(frozen=True)
 class BitstreamFormat:
     """Typed bitstream wire-format settings resolved from spec/defaults."""
@@ -59,29 +73,22 @@ class BitstreamFormat:
 
 def resolve_bitstream_format(spec_dict: SpecFormatKeys) -> BitstreamFormat:
     """Resolve bitstream-format settings from spec dict once with fallbacks."""
-
-    def pick(key: ArchSpecKey, default: int | str | bool) -> int | str | bool:
-        """Return key from ArchSpecs, then spec_dict top level, then default."""
-        arch_specs = spec_dict.get("ArchSpecs", ArchSpecs())
-        if key in arch_specs:
-            return arch_specs[key]
-        if key in spec_dict:
-            return spec_dict[key]
-        logger.debug(f"{key} missing in bitstream spec; using default {default!r}.")
-        return default
+    supplied: SpecFormatKeys = {**spec_dict, **spec_dict.get("ArchSpecs", ArchSpecs())}
+    for key, default in DEFAULT_ARCH_SPECS.items():
+        if key not in supplied:
+            logger.debug(f"{key} missing in bitstream spec; using default {default!r}.")
+    arch_specs: SpecFormatKeys = {**DEFAULT_ARCH_SPECS, **supplied}
 
     fmt = BitstreamFormat(
-        frame_bits_per_row=int(pick("FrameBitsPerRow", FRAME_BITS_PER_ROW)),
-        max_frames_per_col=int(pick("MaxFramesPerCol", MAX_FRAMES_PER_COL)),
-        sync_header_hex=str(pick("SyncHeaderHex", SYNC_HEADER_HEX)),
-        frame_select_width=int(pick("FrameSelectWidth", FRAME_SELECT_WIDTH)),
-        desync_bit=int(pick("DesyncBit", DESYNC_BIT)),
-        include_border_rows=bool(pick("IncludeBorderRows", False)),
-        fabulous_version=str(pick("FABulousVersion", FABULOUS_VERSION)),
-        multi_clk_domains=bool(pick("MultiClkDomains", False)),
-        coordinate_origin=CoordinateOrigin(
-            str(pick("CoordinateOrigin", CoordinateOrigin.TOP_LEFT))
-        ),
+        frame_bits_per_row=int(arch_specs["FrameBitsPerRow"]),
+        max_frames_per_col=int(arch_specs["MaxFramesPerCol"]),
+        sync_header_hex=str(arch_specs["SyncHeaderHex"]),
+        frame_select_width=int(arch_specs["FrameSelectWidth"]),
+        desync_bit=int(arch_specs["DesyncBit"]),
+        include_border_rows=bool(arch_specs["IncludeBorderRows"]),
+        fabulous_version=str(arch_specs["FABulousVersion"]),
+        multi_clk_domains=bool(arch_specs["MultiClkDomains"]),
+        coordinate_origin=CoordinateOrigin(str(arch_specs["CoordinateOrigin"])),
     )
 
     if fmt.frame_select_width + 1 > fmt.frame_bits_per_row:

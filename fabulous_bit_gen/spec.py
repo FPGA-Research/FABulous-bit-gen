@@ -1,6 +1,6 @@
 """Typed view of the spec pickle that FABulous ``gen_bitstream_spec`` writes."""
 
-from typing import Literal, Required, TypedDict
+from typing import Required, TypedDict
 
 type TileFeatureBits = dict[str, dict[int, str]]
 """Feature name to ``{bit index: "0" | "1"}`` for one tile."""
@@ -18,19 +18,6 @@ class ArchSpecs(TypedDict, total=False):
     FABulousVersion: str
     MultiClkDomains: bool
     CoordinateOrigin: str
-
-
-type ArchSpecKey = Literal[
-    "FrameBitsPerRow",
-    "MaxFramesPerCol",
-    "SyncHeaderHex",
-    "FrameSelectWidth",
-    "DesyncBit",
-    "IncludeBorderRows",
-    "FABulousVersion",
-    "MultiClkDomains",
-    "CoordinateOrigin",
-]
 
 
 class SpecFormatKeys(ArchSpecs, total=False):
