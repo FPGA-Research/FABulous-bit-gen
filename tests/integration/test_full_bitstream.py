@@ -16,9 +16,14 @@ from fabulous_bit_gen.bit_gen import (
 _TILE_KEY = re.compile(r"^X(\d+)Y(\d+)")
 
 
-def _mirror_tile_key(key: str, num_rows: int) -> str:
+def _match_tile_key(key: str) -> re.Match[str]:
     match = _TILE_KEY.match(key)
     assert match is not None, key
+    return match
+
+
+def _mirror_tile_key(key: str, num_rows: int) -> str:
+    match = _match_tile_key(key)
     return f"X{match[1]}Y{num_rows - 1 - int(match[2])}{key[match.end() :]}"
 
 
@@ -38,9 +43,7 @@ class TestFullBitstreamIntegration:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         assert output_base.with_suffix(".bin").exists()
         assert output_base.with_suffix(".csv").exists()
@@ -57,9 +60,7 @@ class TestFullBitstreamIntegration:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         assert (
             output_base.with_suffix(".bin").read_bytes()
@@ -79,9 +80,7 @@ class TestFullBitstreamIntegration:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         generated_lines = [
             line.strip()
@@ -104,9 +103,7 @@ class TestFullBitstreamIntegration:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         generated_lines = [
             line.strip()
@@ -128,9 +125,7 @@ class TestFullBitstreamIntegration:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         generated_lines = [
             line.strip()
@@ -148,7 +143,7 @@ class TestFullBitstreamIntegration:
     ) -> None:
         """A spec and FASM mirrored to bottom-left emit the reference binary."""
         num_rows = 1 + max(
-            int(_TILE_KEY.match(key)[2]) for key in real_spec_dict["TileMap"]
+            int(_match_tile_key(key)[2]) for key in real_spec_dict["TileMap"]
         )
         spec = copy.deepcopy(real_spec_dict)
         for table in ("TileMap", "TileSpecs", "TileSpecs_No_Mask"):
@@ -170,7 +165,7 @@ class TestFullBitstreamIntegration:
             pickle.dump(spec, f)
         output_bin = temp_output_dir / "output.bin"
 
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_bin))
+        gen_bitstream(fasm_file, spec_file, output_bin)
 
         assert output_bin.read_bytes() == design.reference.bin.read_bytes()
 
@@ -191,9 +186,7 @@ class TestFullBitstreamIntegrationFaultCases:
 
         fasm_file.write_text("")
 
-        gen_bitstream(
-            str(fasm_file), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(fasm_file, spec_file, output_base.with_suffix(".bin"))
 
         assert output_base.with_suffix(".bin").exists()
         assert output_base.with_suffix(".csv").exists()
@@ -215,9 +208,7 @@ class TestFullBitstreamIntegrationFaultCases:
 
         fasm_file.write_text("# This is a comment\n# Another comment\n")
 
-        gen_bitstream(
-            str(fasm_file), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(fasm_file, spec_file, output_base.with_suffix(".bin"))
 
         assert output_base.with_suffix(".bin").exists()
         assert output_base.with_suffix(".csv").exists()
@@ -230,9 +221,9 @@ class TestFullBitstreamIntegrationFaultCases:
 
         with pytest.raises(FileNotFoundError):
             gen_bitstream(
-                str(fasm_file),
-                str(spec_file),
-                str(output_base.with_suffix(".bin")),
+                fasm_file,
+                spec_file,
+                output_base.with_suffix(".bin"),
             )
 
     def test_fasm_file_not_found(self, real_spec_dict, temp_output_dir) -> None:
@@ -245,9 +236,7 @@ class TestFullBitstreamIntegrationFaultCases:
             pickle.dump(real_spec_dict, f)
 
         with pytest.raises(FileNotFoundError):
-            gen_bitstream(
-                str(fasm_file), str(spec_file), str(output_base.with_suffix(".bin"))
-            )
+            gen_bitstream(fasm_file, spec_file, output_base.with_suffix(".bin"))
 
     def test_fasm_with_invalid_tile_raises_specmissmatch(
         self, real_spec_dict, temp_output_dir
@@ -265,9 +254,7 @@ class TestFullBitstreamIntegrationFaultCases:
         fasm_file.write_text("X999Y999.SOME.FEATURE = 1\n")
 
         with pytest.raises(SpecMissMatch):
-            gen_bitstream(
-                str(fasm_file), str(spec_file), str(output_base.with_suffix(".bin"))
-            )
+            gen_bitstream(fasm_file, spec_file, output_base.with_suffix(".bin"))
 
 
 class TestFullBitstreamIntegrationEdgeCases:
@@ -289,9 +276,7 @@ class TestFullBitstreamIntegrationEdgeCases:
         output_base.with_suffix(".bin").write_bytes(b"old content")
         output_base.with_suffix(".csv").write_text("old content")
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         assert output_base.with_suffix(".bin").read_bytes() != b"old content"
 
@@ -305,9 +290,7 @@ class TestFullBitstreamIntegrationEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         bitstream_size = output_base.with_suffix(".bin").stat().st_size
         assert bitstream_size > 100
@@ -323,9 +306,7 @@ class TestFullBitstreamIntegrationEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         csv_content = output_base.with_suffix(".csv").read_text()
 
@@ -343,9 +324,7 @@ class TestFullBitstreamIntegrationEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         vhd_content = output_base.with_suffix(".vhd").read_text()
 
@@ -363,9 +342,7 @@ class TestFullBitstreamIntegrationEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         vh_content = output_base.with_suffix(".vh").read_text()
 
@@ -386,12 +363,8 @@ class TestFullBitstreamIntegrationEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base1.with_suffix(".bin"))
-        )
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base2.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base1.with_suffix(".bin"))
+        gen_bitstream(design.fasm_path, spec_file, output_base2.with_suffix(".bin"))
 
         assert (
             output_base1.with_suffix(".bin").read_bytes()
@@ -408,9 +381,7 @@ class TestFullBitstreamIntegrationEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         header = output_base.with_suffix(".bin").read_bytes()[:20]
         assert header == bytes.fromhex("00AAFF01000000010000000000000000FAB0FAB1")
@@ -428,9 +399,7 @@ class TestFullBitstreamIntegrationEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
 
-        gen_bitstream(
-            str(design.fasm_path), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
 
         content = output_base.with_suffix(".bin").read_bytes()
         assert content.endswith(bytes.fromhex("00100000"))
@@ -494,9 +463,7 @@ class TestRegressionSensitivity:
             pickle.dump(real_spec_dict, f)
         empty_fasm.write_text("")
 
-        gen_bitstream(
-            str(empty_fasm), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(empty_fasm, spec_file, output_base.with_suffix(".bin"))
 
         assert (
             output_base.with_suffix(".bin").read_bytes()
@@ -515,9 +482,7 @@ class TestRegressionSensitivity:
             pickle.dump(real_spec_dict, f)
         empty_fasm.write_text("")
 
-        gen_bitstream(
-            str(empty_fasm), str(spec_file), str(output_base.with_suffix(".bin"))
-        )
+        gen_bitstream(empty_fasm, spec_file, output_base.with_suffix(".bin"))
 
         assert (
             output_base.with_suffix(".csv").read_text()
@@ -590,9 +555,9 @@ class TestSparseBitstreamIntegration:
             pickle.dump(real_spec_dict, f)
 
         gen_bitstream(
-            str(design.fasm_path),
-            str(spec_file),
-            str(output_base.with_suffix(".bin")),
+            design.fasm_path,
+            spec_file,
+            output_base.with_suffix(".bin"),
             sparse=True,
         )
 

@@ -19,7 +19,7 @@ classifiers = [
 ]
 
 dependencies = [
-    'loguru>=0.7.0',
+    "loguru>=0.7.0",
     "fasm-toolkit>=0.1.2",
     "typer>=0.20",
 ]
@@ -43,7 +43,13 @@ fabulous_bit_gen = ["**/*"]
 
 
 [dependency-groups]
-dev = ["pre-commit>=4.2.0", "ruff>=0.12.7", "pytest>=8.0.0", "pytest-mock>=3.14.0"]
+dev = [
+    "pre-commit>=4.2.0",
+    "ruff>=0.12.7",
+    "pytest>=8.0.0",
+    "pytest-mock>=3.14.0",
+    "ty>=1.5.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
