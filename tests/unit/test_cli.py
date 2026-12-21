@@ -1,158 +1,91 @@
-"""Tests for bit_gen CLI entry point."""
+"""Tests for the bit_gen command-line interface."""
 
 from importlib.metadata import version
+from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
-from fabulous_bit_gen.bit_gen import bit_gen
+from fabulous_bit_gen.cli import app, bit_gen
+
+runner = CliRunner()
+
+VALID_PATHS = [
+    ("test.fasm", "spec.bin", "output.bin"),
+    ("test-file_v1.fasm", "spec_file.bin", "out_v2.bin"),
+    ("test.v1.fasm", "spec.v2.bin", "out.v3.bin"),
+    ("a" * 255 + ".fasm", "spec.bin", "output.bin"),
+    ("test_\u03b1\u03b2\u03b3.fasm", "spec.bin", "output.bin"),
+]
 
 
-class TestBitGenCLI:
-    """Tests for bit_gen() CLI parsing and dispatch."""
+@pytest.fixture
+def mock_gen(mocker):
+    return mocker.patch("fabulous_bit_gen.cli.gen_bitstream")
 
-    @pytest.mark.parametrize(
-        "argv",
-        [
-            ["bit_gen", "genBitstream", "spec.bin", "output.bin"],
-            ["bit_gen", "genBitstream", "test.fasm"],
-            ["bit_gen", "genBitstream", "test.fasm", "spec.bin"],
-            ["bit_gen", "genBitstream", "-flag", "spec.bin", "output.bin"],
-            ["bit_gen", "genBitstream", "test.fasm", "-flag", "output.bin"],
-            ["bit_gen", "genBitstream", "test.fasm", "spec.bin", "-flag"],
-            ["bit_gen", "genBitstream", "test.fasm", "spec.bin", "output.bin", "extra"],
-            ["bit_gen", "unknownCommand"],
-            ["bit_gen", "genBitstream"],
-        ],
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [],
+        ["genBitstream"],
+        ["genBitstream", "spec.bin", "output.bin"],
+        ["genBitstream", "test.fasm"],
+        ["genBitstream", "test.fasm", "spec.bin"],
+        ["genBitstream", "-flag", "spec.bin", "output.bin"],
+        ["genBitstream", "test.fasm", "-flag", "output.bin"],
+        ["genBitstream", "test.fasm", "spec.bin", "-flag"],
+        ["genBitstream", "test.fasm", "spec.bin", "output.bin", "extra"],
+        ["unknownCommand"],
+    ],
+)
+def test_invalid_args_exit_with_usage_error(args, mock_gen) -> None:
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2, result.output
+    mock_gen.assert_not_called()
+
+
+@pytest.mark.parametrize("args", [["--help"], ["-h"], ["genBitstream", "--help"]])
+def test_help_exits_with_code_0(args) -> None:
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "Usage" in result.stdout
+
+
+@pytest.mark.parametrize("flag", ["-V", "--version"])
+def test_version_flag_prints_package_version(flag) -> None:
+    result = runner.invoke(app, [flag])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == f"bit_gen {version('FABulous-bit-gen')}\n"
+
+
+@pytest.mark.parametrize("paths", VALID_PATHS)
+def test_valid_args_call_gen_bitstream(paths, mock_gen) -> None:
+    result = runner.invoke(app, ["genBitstream", *paths])
+    assert result.exit_code == 0, result.output
+    mock_gen.assert_called_once_with(*map(Path, paths), sparse=False)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["genBitstream", "test.fasm", "spec.bin", "output.bin", "--sparse"],
+        ["genBitstream", "--sparse", "test.fasm", "spec.bin", "output.bin"],
+    ],
+)
+def test_sparse_flag_forwarded(args, mock_gen) -> None:
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    mock_gen.assert_called_once_with(
+        Path("test.fasm"), Path("spec.bin"), Path("output.bin"), sparse=True
     )
-    def test_invalid_argv_exits_with_code_2(self, argv, mocker) -> None:
-        """Invalid arguments should exit with code 2."""
-        mocker.patch("sys.argv", argv)
-        with pytest.raises(SystemExit) as exc_info:
-            bit_gen()
-        assert exc_info.value.code == 2
 
-    @pytest.mark.parametrize(
-        "argv",
-        [
-            ["bit_gen", "--help"],
-            ["bit_gen", "-h"],
-            ["bit_gen", "genBitstream", "--help"],
-        ],
-    )
-    def test_help_exits_with_code_0(self, argv, mocker) -> None:
-        """Help flags should exit with code 0."""
-        mocker.patch("sys.argv", argv)
-        with pytest.raises(SystemExit) as exc_info:
-            bit_gen()
-        assert exc_info.value.code == 0
 
-    @pytest.mark.parametrize("flag", ["-V", "--version"])
-    def test_version_flag_prints_package_version(self, flag, mocker, capsys) -> None:
-        """Version flags print the installed package version and exit with code 0."""
-        mocker.patch("sys.argv", ["bit_gen", flag])
-        with pytest.raises(SystemExit) as exc_info:
-            bit_gen()
-        assert exc_info.value.code == 0
-        assert capsys.readouterr().out == f"bit_gen {version('FABulous-bit-gen')}\n"
-
-    @pytest.mark.parametrize(
-        ("argv", "expected_args"),
-        [
-            (
-                ["bit_gen", "genBitstream", "test.fasm", "spec.bin", "output.bin"],
-                ("test.fasm", "spec.bin", "output.bin"),
-            ),
-            (
-                [
-                    "bit_gen",
-                    "genBitstream",
-                    "test-file_v1.fasm",
-                    "spec_file.bin",
-                    "out_v2.bin",
-                ],
-                ("test-file_v1.fasm", "spec_file.bin", "out_v2.bin"),
-            ),
-            (
-                [
-                    "bit_gen",
-                    "genBitstream",
-                    "test.v1.fasm",
-                    "spec.v2.bin",
-                    "out.v3.bin",
-                ],
-                ("test.v1.fasm", "spec.v2.bin", "out.v3.bin"),
-            ),
-            (
-                [
-                    "/usr/local/bin/bit_gen",
-                    "genBitstream",
-                    "test.fasm",
-                    "spec.bin",
-                    "output.bin",
-                ],
-                ("test.fasm", "spec.bin", "output.bin"),
-            ),
-            (
-                [
-                    "bit_gen",
-                    "genBitstream",
-                    "a" * 255 + ".fasm",
-                    "spec.bin",
-                    "output.bin",
-                ],
-                ("a" * 255 + ".fasm", "spec.bin", "output.bin"),
-            ),
-            (
-                [
-                    "bit_gen",
-                    "genBitstream",
-                    "test_\u03b1\u03b2\u03b3.fasm",
-                    "spec.bin",
-                    "output.bin",
-                ],
-                ("test_\u03b1\u03b2\u03b3.fasm", "spec.bin", "output.bin"),
-            ),
-        ],
-    )
-    def test_valid_argv_calls_gen_bitstream(self, argv, expected_args, mocker) -> None:
-        """Valid genBitstream subcommand should call gen_bitstream with correct args."""
-        mock_gen = mocker.patch("fabulous_bit_gen.bit_gen.gen_bitstream")
-        mocker.patch("sys.argv", argv)
-        bit_gen()
-        mock_gen.assert_called_once_with(*expected_args, sparse=False)
-
-    def test_legacy_flag_style_calls_gen_bitstream(self, mocker) -> None:
-        """Legacy -genBitstream flag (with dash) should work identically to the
-        subcommand."""
-        mock_gen = mocker.patch("fabulous_bit_gen.bit_gen.gen_bitstream")
-        mocker.patch(
-            "sys.argv",
-            ["bit_gen", "-genBitstream", "test.fasm", "spec.bin", "output.bin"],
-        )
-        bit_gen()
-        mock_gen.assert_called_once_with(
-            "test.fasm", "spec.bin", "output.bin", sparse=False
-        )
-
-    @pytest.mark.parametrize(
-        "argv",
-        [
-            [
-                "bit_gen",
-                "genBitstream",
-                "test.fasm",
-                "spec.bin",
-                "output.bin",
-                "--sparse",
-            ],
-            [
-                "bit_gen",
-                "genBitstream",
-                "--sparse",
-                "test.fasm",
-                "spec.bin",
-                "output.bin",
-            ],
+@pytest.mark.parametrize(
+    ("argv", "sparse"),
+    [
+        (["bit_gen", "-genBitstream", "test.fasm", "spec.bin", "output.bin"], False),
+        (
             [
                 "bit_gen",
                 "-genBitstream",
@@ -161,20 +94,17 @@ class TestBitGenCLI:
                 "output.bin",
                 "--sparse",
             ],
-        ],
+            True,
+        ),
+    ],
+)
+def test_legacy_command_spelling_calls_gen_bitstream(
+    argv, sparse, mocker, mock_gen
+) -> None:
+    mocker.patch("sys.argv", argv)
+    with pytest.raises(SystemExit) as exc_info:
+        bit_gen()
+    assert exc_info.value.code == 0
+    mock_gen.assert_called_once_with(
+        Path("test.fasm"), Path("spec.bin"), Path("output.bin"), sparse=sparse
     )
-    def test_sparse_flag_forwarded(self, argv, mocker) -> None:
-        """--sparse should forward sparse=True."""
-        mock_gen = mocker.patch("fabulous_bit_gen.bit_gen.gen_bitstream")
-        mocker.patch("sys.argv", argv)
-        bit_gen()
-        mock_gen.assert_called_once_with(
-            "test.fasm", "spec.bin", "output.bin", sparse=True
-        )
-
-    def test_no_subcommand_does_not_call_gen_bitstream(self, mocker) -> None:
-        """No subcommand should print help without calling gen_bitstream."""
-        mock_gen = mocker.patch("fabulous_bit_gen.bit_gen.gen_bitstream")
-        mocker.patch("sys.argv", ["bit_gen"])
-        bit_gen()
-        mock_gen.assert_not_called()

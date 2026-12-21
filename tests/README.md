@@ -6,7 +6,7 @@ tests/
   unit/                     fast, isolated tests against synthetic data
     test_bit_gen_utility.py   bitstring_to_bytes and other helpers
     test_bitstream_layout.py  .bin/.csv/.vh/.vhd layout per geometry and border mode
-    test_cli.py               argparse / CLI entry point
+    test_cli.py               Typer CLI entry point
     test_genBitstream.py      gen_bitstream pipeline, ~23 test classes
   integration/              slow, end-to-end tests against real designs
     test_full_bitstream.py    runs gen_bitstream and checks output files
