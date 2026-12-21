@@ -18,7 +18,10 @@ classifiers = [
   "Operating System :: OS Independent",
 ]
 
-dependencies = ['loguru>=0.7.0', 'FABulous-fasm>=0.2.0']
+dependencies = [
+    'loguru>=0.7.0',
+    "fasm-toolkit>=0.1.2",
+]
 
 [project.urls]
 Repository = "https://github.com/FPGA-Research/FABulous-bit-gen"
@@ -40,9 +43,6 @@ fabulous_bit_gen = ["**/*"]
 
 [dependency-groups]
 dev = ["pre-commit>=4.2.0", "ruff>=0.12.7", "pytest>=8.0.0", "pytest-mock>=3.14.0"]
-
-[tool.uv.sources]
-fasm = { git = "https://github.com/FPGA-Research/fasm.git" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
