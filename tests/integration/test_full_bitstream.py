@@ -6,11 +6,10 @@ import re
 
 import pytest
 
-from fabulous_bit_gen.bit_gen import (
+from fabulous_bit_gen.bit_gen import _compute_grid_size, gen_bitstream
+from fabulous_bit_gen.bitstream_format import (
     CoordinateOrigin,
-    _compute_grid_size,
-    _resolve_bitstream_format,
-    gen_bitstream,
+    resolve_bitstream_format,
 )
 
 _TILE_KEY = re.compile(r"^X(\d+)Y(\d+)")
@@ -566,7 +565,7 @@ class TestSparseBitstreamIntegration:
 
         assert len(sparse_bin) < len(ref_bin)
 
-        fmt = _resolve_bitstream_format(real_spec_dict)
+        fmt = resolve_bitstream_format(real_spec_dict)
         num_columns, num_rows = _compute_grid_size(
             {tile: [] for tile in real_spec_dict["TileMap"]}
         )
