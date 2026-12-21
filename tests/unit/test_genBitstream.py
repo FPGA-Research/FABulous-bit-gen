@@ -5,7 +5,6 @@ import pickle
 import re
 
 import pytest
-from fasm import FasmLine, SetFasmFeature
 
 from fabulous_bit_gen.bit_gen import (
     DESYNC_BIT,
@@ -1032,7 +1031,7 @@ class TestGenBitstreamEdgeCases:
 
         assert output_file.exists()
 
-    def test_bit_index_at_boundary(self, temp_output_dir, mocker) -> None:
+    def test_bit_index_at_boundary(self, temp_output_dir) -> None:
         """Bit index at MaxFramesPerCol * FrameBitsPerRow - 1 should work."""
         max_index = 20 * 32 - 1
         spec_dict = {
@@ -1048,40 +1047,10 @@ class TestGenBitstreamEdgeCases:
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.TEST.FEATURE",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.TEST.FEATURE\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1091,7 +1060,6 @@ class TestGenBitstreamEdgeCases:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Output path with spaces should work."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1102,13 +1070,10 @@ class TestGenBitstreamEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file = temp_output_dir / "test.fasm"
+        fasm_file.write_text("")
 
-        gen_bitstream(
-            str(temp_output_dir / "test.fasm"), str(spec_file), str(output_file)
-        )
+        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
         assert output_file.exists()
 
@@ -1116,7 +1081,6 @@ class TestGenBitstreamEdgeCases:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
         monkeypatch,
     ) -> None:
         """Relative output path should work."""
@@ -1125,12 +1089,11 @@ class TestGenBitstreamEdgeCases:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file = temp_output_dir / "test.fasm"
+        fasm_file.write_text("")
 
         monkeypatch.chdir(temp_output_dir)
-        gen_bitstream(str(temp_output_dir / "test.fasm"), str(spec_file), "output.bin")
+        gen_bitstream(str(fasm_file), str(spec_file), "output.bin")
 
         assert (temp_output_dir / "output.bin").exists()
 
@@ -1139,7 +1102,7 @@ class TestGenBitstreamNullTileHandling:
     """Tests for NULL tile handling."""
 
     def test_null_tile_frame_bits_all_zeros(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """NULL tiles should produce zero frame bits."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1149,9 +1112,7 @@ class TestGenBitstreamNullTileHandling:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1163,7 +1124,7 @@ class TestGenBitstreamNullTileHandling:
         assert "X0Y1" in csv_content
 
     def test_null_tile_not_in_hdl_output(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """NULL tiles should not appear in HDL output."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1173,9 +1134,7 @@ class TestGenBitstreamNullTileHandling:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1194,7 +1153,6 @@ class TestGenBitstreamFrameMap:
     def test_tile_with_empty_framemap_skipped_in_hdl(
         self,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Tiles with empty FrameMap should be skipped in HDL output."""
         spec_dict = {
@@ -1213,9 +1171,7 @@ class TestGenBitstreamFrameMap:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1224,7 +1180,7 @@ class TestGenBitstreamFrameMap:
         assert "Tile_X0Y1" not in vh_content
 
     def test_non_empty_framemap_tile_included_in_hdl(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Tiles with non-empty FrameMap should appear in HDL output."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1234,9 +1190,7 @@ class TestGenBitstreamFrameMap:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1249,7 +1203,7 @@ class TestGenBitstreamFrameMap:
 class TestGenBitstreamCsvOutput:
     """Tests for CSV output generation."""
 
-    def test_csv_file_created(self, minimal_spec_dict, temp_output_dir, mocker) -> None:
+    def test_csv_file_created(self, minimal_spec_dict, temp_output_dir) -> None:
         """CSV file should be created."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
@@ -1258,9 +1212,7 @@ class TestGenBitstreamCsvOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1271,7 +1223,6 @@ class TestGenBitstreamCsvOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """CSV tile lines should have format: tileLoc,tileType,x,y."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1281,9 +1232,7 @@ class TestGenBitstreamCsvOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1296,7 +1245,6 @@ class TestGenBitstreamCsvOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """CSV frame lines should have format: frameN,n,32,bits."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1306,9 +1254,7 @@ class TestGenBitstreamCsvOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1321,7 +1267,6 @@ class TestGenBitstreamCsvOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Rows in CSV should be processed from num_rows-2 down to 1."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1331,9 +1276,7 @@ class TestGenBitstreamCsvOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1358,7 +1301,6 @@ class TestGenBitstreamVhdlOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """VHDL file should be created."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1368,9 +1310,7 @@ class TestGenBitstreamVhdlOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1381,7 +1321,6 @@ class TestGenBitstreamVhdlOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """VHDL file should contain IEEE library and package declaration."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1391,9 +1330,7 @@ class TestGenBitstreamVhdlOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1407,7 +1344,6 @@ class TestGenBitstreamVhdlOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """VHDL constants should have correct format."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1417,9 +1353,7 @@ class TestGenBitstreamVhdlOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1437,7 +1371,6 @@ class TestGenBitstreamVerilogOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Verilog file should be created."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1447,9 +1380,7 @@ class TestGenBitstreamVerilogOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1460,7 +1391,6 @@ class TestGenBitstreamVerilogOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Verilog defines should have correct format."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1470,9 +1400,7 @@ class TestGenBitstreamVerilogOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1483,7 +1411,7 @@ class TestGenBitstreamVerilogOutput:
         assert "640'b" in vh_content
 
     def test_verilog_bit_order_reversed(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Verilog output should have bits in reverse order."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1493,9 +1421,7 @@ class TestGenBitstreamVerilogOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1505,85 +1431,39 @@ class TestGenBitstreamVerilogOutput:
         assert "640'b" in vh_content
 
 
-class TestGenBitstreamNoneSetFeature:
-    """Tests for FasmLine with set_feature=None (comment/annotation lines)."""
+class TestGenBitstreamCommentLines:
+    """Tests for FASM comment lines, which carry no feature."""
 
     def test_fasm_line_with_none_set_feature_is_skipped(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
-        """FasmLine with set_feature=None should be silently skipped."""
+        """A comment line beside a feature is skipped."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(set_feature=None, annotations=None, comment="# a comment"),
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.W2MID7.A_I",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("# a comment\nX0Y1.W2MID7.A_I\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
-
-        # Should not raise TypeError/AttributeError from set_feature_to_str(None)
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
         csv_content = output_file.with_suffix(".csv").read_text()
         assert "X0Y1" in csv_content
 
     def test_all_none_set_features_produces_zero_bitstream(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
-        """FASM with only None set_features (comments only) should succeed."""
+        """FASM with only comment lines produces outputs."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(set_feature=None, annotations=None, comment="# comment 1"),
-            FasmLine(set_feature=None, annotations=None, comment="# comment 2"),
-        ]
+        fasm_file.write_text("# comment 1\n# comment 2\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-        mocker.patch("fabulous_bit_gen.bit_gen.set_feature_to_str")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1594,7 +1474,7 @@ class TestGenBitstreamCsvRowBoundaries:
     """Tests that top and bottom rows are excluded from CSV output."""
 
     def test_bottom_row_absent_from_csv(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Y0 (bottom row) should not appear in CSV output."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1604,9 +1484,7 @@ class TestGenBitstreamCsvRowBoundaries:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1621,7 +1499,6 @@ class TestGenBitstreamCsvRowBoundaries:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Y{max} (top row) should not appear in CSV output."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1631,9 +1508,7 @@ class TestGenBitstreamCsvRowBoundaries:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1650,7 +1525,7 @@ class TestGenBitstreamSpecInconsistency:
     """Tests for TileSpecs / TileSpecs_No_Mask inconsistency."""
 
     def test_feature_missing_from_tilespecs_no_mask_raises_specmissmatch(
-        self, temp_output_dir, mocker
+        self, temp_output_dir
     ) -> None:
         """Feature in TileSpecs but absent from TileSpecs_No_Mask should raise
         SpecMissMatch."""
@@ -1678,40 +1553,10 @@ class TestGenBitstreamSpecInconsistency:
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.W2MID7.A_I",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.W2MID7.A_I\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         with pytest.raises(SpecMissMatch, match="TileSpecs_No_Mask"):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
@@ -1724,7 +1569,6 @@ class TestGenBitstreamBinaryOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Binary file should be created."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1734,9 +1578,7 @@ class TestGenBitstreamBinaryOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1746,7 +1588,6 @@ class TestGenBitstreamBinaryOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Binary file should start with header bytes."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1756,9 +1597,7 @@ class TestGenBitstreamBinaryOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1769,7 +1608,7 @@ class TestGenBitstreamBinaryOutput:
         assert header == expected_header
 
     def test_bitstream_desync_frame_appended(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Binary file should end with desync frame."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1779,9 +1618,7 @@ class TestGenBitstreamBinaryOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1792,7 +1629,7 @@ class TestGenBitstreamBinaryOutput:
         assert content.endswith(desync)
 
     def test_bitstream_frame_select_encoding(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Frame select bits should be encoded correctly."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1802,9 +1639,7 @@ class TestGenBitstreamBinaryOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1817,7 +1652,6 @@ class TestGenBitstreamBinaryOutput:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Binary file size should match expected calculation."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1827,9 +1661,7 @@ class TestGenBitstreamBinaryOutput:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1841,7 +1673,7 @@ class TestGenBitstreamBinaryOutput:
         assert len(content) >= header_size + desync_size
 
     def test_bitstream_uses_spec_max_frames_per_col(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Binary size should follow ArchSpecs MaxFramesPerCol, not fixed 20."""
         spec_dict = {
@@ -1855,9 +1687,7 @@ class TestGenBitstreamBinaryOutput:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1869,7 +1699,7 @@ class TestGenBitstreamBinaryOutput:
         assert len(content) == 20 + (2 * 3 * (4 + 4)) + 4
 
     def test_bitstream_honors_spec_overrides_for_format_constants(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """ArchSpecs format overrides should be reflected in the output bitstream."""
         spec_dict = {
@@ -1889,9 +1719,7 @@ class TestGenBitstreamBinaryOutput:
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1912,7 +1740,6 @@ class TestGenBitstreamBitManipulation:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Frame bit row should be reversed in output."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1922,9 +1749,7 @@ class TestGenBitstreamBitManipulation:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1940,7 +1765,7 @@ class TestGenBitstreamBitManipulation:
                     break
 
     def test_tile_specs_no_mask_used_for_hdl(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """HDL output should use TileSpecs_No_Mask data."""
         spec_file = temp_output_dir / "spec.bin"
@@ -1950,9 +1775,7 @@ class TestGenBitstreamBitManipulation:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -1970,43 +1793,14 @@ class TestGenBitstreamSparse:
         spec_dict: dict,
         features: list[str],
         output_file,
-        mocker,
         *,
         sparse: bool = False,
     ) -> bytes:
         spec_file = output_file.parent / "spec.bin"
         fasm_file = output_file.parent / "test.fasm"
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature=feat,
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            )
-            for feat in features
-        ]
+        fasm_file.write_text("".join(f"{feat}\n" for feat in features))
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string",
-            return_value="canonical" if fasm_lines else "",
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=lambda feat: feat.feature,
-        )
 
         gen_bitstream(
             str(fasm_file),
@@ -2017,21 +1811,19 @@ class TestGenBitstreamSparse:
         return output_file.read_bytes()
 
     def test_empty_fasm_omits_all_frames_when_sparse(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Empty FASM with sparse=True writes only header + desync."""
         full_bytes = self._run_gen(
             minimal_spec_dict,
             [],
             temp_output_dir / "full.bin",
-            mocker,
             sparse=False,
         )
         sparse_bytes = self._run_gen(
             minimal_spec_dict,
             [],
             temp_output_dir / "sparse.bin",
-            mocker,
             sparse=True,
         )
 
@@ -2043,7 +1835,7 @@ class TestGenBitstreamSparse:
         ).to_bytes(4, byteorder="big")
 
     def test_only_touched_frames_written_with_exact_packets(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Only frames touched by FASM features should be emitted, with intact data."""
         # X0Y1.W2MID7.A_I writes bits 110, 111 (col 0, frame 3)
@@ -2052,14 +1844,12 @@ class TestGenBitstreamSparse:
             minimal_spec_dict,
             ["X0Y1.W2MID7.A_I", "X1Y1.LUT4.INIT"],
             temp_output_dir / "full.bin",
-            mocker,
             sparse=False,
         )
         sparse_bytes = self._run_gen(
             minimal_spec_dict,
             ["X0Y1.W2MID7.A_I", "X1Y1.LUT4.INIT"],
             temp_output_dir / "sparse.bin",
-            mocker,
             sparse=True,
         )
 
@@ -2084,7 +1874,7 @@ class TestGenBitstreamSparse:
         assert pkt1 == full_pkt_c1_f0
 
     def test_zero_valued_functional_feature_frame_is_preserved(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """A feature writing functional '0' bits must still emit its frame in sparse."""
         spec = copy.deepcopy(minimal_spec_dict)
@@ -2096,7 +1886,6 @@ class TestGenBitstreamSparse:
             spec,
             ["X0Y1.MUX.SEL0"],
             temp_output_dir / "sparse.bin",
-            mocker,
             sparse=True,
         )
 
@@ -2107,7 +1896,7 @@ class TestGenBitstreamSparse:
         assert sparse_bytes[24:28] == b"\x00\x00\x00\x00"
 
     def test_empty_spec_feature_does_not_emit_frame(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """A feature mapping to zero config bits ({}) must not mark any frame active."""
         spec = copy.deepcopy(minimal_spec_dict)
@@ -2118,22 +1907,21 @@ class TestGenBitstreamSparse:
             spec,
             ["X0Y1.FIXED.WIRE"],
             temp_output_dir / "sparse.bin",
-            mocker,
             sparse=True,
         )
 
         assert len(sparse_bytes) == 20 + 4
 
     def test_non_binary_outputs_unchanged_when_sparse(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """CSV, Verilog, and VHDL outputs must stay identical regardless of sparse."""
         full_out = temp_output_dir / "full.bin"
         sparse_out = temp_output_dir / "sparse.bin"
         features = ["X0Y1.W2MID7.A_I", "X1Y1.LUT4.INIT"]
 
-        self._run_gen(minimal_spec_dict, features, full_out, mocker, sparse=False)
-        self._run_gen(minimal_spec_dict, features, sparse_out, mocker, sparse=True)
+        self._run_gen(minimal_spec_dict, features, full_out, sparse=False)
+        self._run_gen(minimal_spec_dict, features, sparse_out, sparse=True)
 
         for suffix in (".csv", ".vh", ".vhd"):
             assert (
@@ -2142,7 +1930,7 @@ class TestGenBitstreamSparse:
             )
 
     def test_no_mask_bits_do_not_trigger_binary_frames(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Sparse frame tracking should depend only on masked TileSpecs bits."""
         spec = copy.deepcopy(minimal_spec_dict)
@@ -2154,7 +1942,6 @@ class TestGenBitstreamSparse:
             spec,
             ["X0Y1.MASK.DIFF"],
             temp_output_dir / "sparse.bin",
-            mocker,
             sparse=True,
         )
 
@@ -2164,7 +1951,7 @@ class TestGenBitstreamSparse:
         assert sel == ((0 << (FRAME_BITS_PER_ROW - FRAME_SELECT_WIDTH)) | (1 << 1))
 
     def test_excluded_border_row_does_not_emit_frame(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Features on excluded border rows must not mark frames active in .bin."""
         spec = copy.deepcopy(minimal_spec_dict)
@@ -2176,7 +1963,6 @@ class TestGenBitstreamSparse:
             spec,
             ["X0Y0.BORDER.FEAT"],
             temp_output_dir / "excl.bin",
-            mocker,
             sparse=True,
         )
         assert len(sparse_excl) == 20 + 4
@@ -2186,7 +1972,6 @@ class TestGenBitstreamSparse:
             spec,
             ["X0Y0.BORDER.FEAT"],
             temp_output_dir / "incl.bin",
-            mocker,
             sparse=True,
         )
         # 3 rows (Y2, Y1, Y0) -> 4B select + 3 * 4B data = 16B for the 1 active frame
