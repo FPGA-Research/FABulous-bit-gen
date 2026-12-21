@@ -1,4 +1,29 @@
-"""Pipeline from a FASM file and a spec pickle to .csv, .vh, .vhd and .bin."""
+"""Pipeline from a FASM file and a spec pickle to .csv, .vh, .vhd and .bin.
+
+Binary bitstream structure::
+
+    [ 20-byte sync header           ]
+    for each column (x = 0 ... num_columns-1):
+      for each frame (f = 0 ... MaxFramesPerCol-1):
+        [ frame-select word         ]  - addresses column + frame
+        [ frame data bytes          ]  - num_rows x ceil(FrameBitsPerRow/8) bytes
+    [ desync frame                  ]  - bit DESYNC_BIT set
+
+Frame-select word (FrameBitsPerRow-bit, big-endian) - default layout:
+  - Bits [31:27]: column index (FrameSelectWidth = 5 bits, normal binary order).
+  - Bits [26:21]: unused in the default configuration (always 0).
+  - Bit  [20]:    desync flag (desync_flag) - set only in the trailing desync frame.
+  - Bits [19:0]:  frame strobe - bit ``f`` set selects frame index ``f``
+                  (one-hot, supports up to 20 frames, indices 0-19).
+
+Frame data bytes:
+  Concatenation of FrameBitsPerRow configuration bits from each emitted row
+  of that column, south row first, bit-reversed per row, packed into bytes.
+  South row first is Y descending under ``CoordinateOrigin`` ``top_left``
+  (the default) and Y ascending under ``bottom_left``.
+  Emitted rows are interior-only by default, or all rows when
+  ``include_border_rows`` is enabled.
+"""
 
 import math
 import pickle
