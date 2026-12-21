@@ -66,10 +66,7 @@ def gen_bitstream(
 
     bitstream_format = resolve_bitstream_format(spec_dict)
 
-    # initialized zero-filled bit arrays for masked and unmasked bitstreams
-    total_bits = (
-        bitstream_format.max_frames_per_col * bitstream_format.frame_bits_per_row
-    )
+    total_bits = bitstream_format.bits_per_tile
     tile_bits = {tile: [0] * total_bits for tile in spec_dict["TileMap"]}
     tile_bits_no_mask = {tile: [0] * total_bits for tile in spec_dict["TileMap"]}
 
@@ -78,12 +75,11 @@ def gen_bitstream(
     )
 
     num_columns, num_rows = compute_grid_size(tile_bits)
-    max_addressable_columns = 2**bitstream_format.frame_select_width
-    if num_columns > max_addressable_columns:
+    if num_columns > bitstream_format.max_columns:
         raise ValueError(
             f"Grid has {num_columns} columns but FRAME_SELECT_WIDTH "
             f"({bitstream_format.frame_select_width}) can only address "
-            f"{max_addressable_columns}: column index would overflow "
+            f"{bitstream_format.max_columns}: column index would overflow "
             "the frame-select word"
         )
     verilog_str, vhdl_str = build_hdl_strings(

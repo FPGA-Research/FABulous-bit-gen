@@ -1,5 +1,6 @@
 """Wire-format settings, resolved once from the spec with module defaults."""
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -58,22 +59,61 @@ DEFAULT_ARCH_SPECS: ArchSpecs = {
 
 @dataclass(frozen=True)
 class BitstreamFormat:
-    """Typed bitstream wire-format settings resolved from spec/defaults."""
+    """Resolved wire format; the only definition of the frame-select word.
+
+    The word is big-endian and ``frame_bits_per_row`` wide. The column index fills
+    the top ``frame_select_width`` bits and the one-hot frame strobe the bottom
+    ``max_frames_per_col`` bits. ``desync_bit`` lies between the two fields.
+    """
 
     frame_bits_per_row: int
     max_frames_per_col: int
     sync_header_hex: str
     frame_select_width: int
     desync_bit: int
-    include_border_rows: bool = False
-    fabulous_version: str = "1.0"
-    multi_clk_domains: bool = False
-    coordinate_origin: CoordinateOrigin = CoordinateOrigin.TOP_LEFT
+    include_border_rows: bool
+    fabulous_version: str
+    multi_clk_domains: bool
+    coordinate_origin: CoordinateOrigin
+
+    @property
+    def bits_per_tile(self) -> int:
+        """Configuration bits that one tile holds across all frames."""
+        return self.max_frames_per_col * self.frame_bits_per_row
+
+    @property
+    def column_shift(self) -> int:
+        """Lowest bit of the column index in the frame-select word."""
+        return self.frame_bits_per_row - self.frame_select_width
+
+    @property
+    def max_columns(self) -> int:
+        """Number of columns that the column index can address."""
+        return 1 << self.frame_select_width
+
+    def frame_select_word(self, *, column: int, frame: int) -> bytes:
+        """Return the word that addresses one frame of one column."""
+        return self._pack_word(column << self.column_shift | 1 << frame)
+
+    def desync_word(self) -> bytes:
+        """Return the word that ends the bitstream."""
+        return self._pack_word(1 << self.desync_bit)
+
+    def _pack_word(self, value: int) -> bytes:
+        return value.to_bytes(math.ceil(self.frame_bits_per_row / 8), byteorder="big")
 
 
 def resolve_bitstream_format(spec_dict: SpecFormatKeys) -> BitstreamFormat:
-    """Resolve bitstream-format settings from spec dict once with fallbacks."""
-    supplied: SpecFormatKeys = {**spec_dict, **spec_dict.get("ArchSpecs", ArchSpecs())}
+    """Resolve the wire format, or raise ValueError if it is unknown or invalid."""
+    spec_arch_specs = spec_dict.get("ArchSpecs", ArchSpecs())
+    unknown_keys = sorted(spec_arch_specs.keys() - DEFAULT_ARCH_SPECS.keys())
+    if unknown_keys:
+        raise ValueError(
+            f"This FABulous-bit-gen version does not implement ArchSpecs keys "
+            f"{unknown_keys}. Upgrade FABulous-bit-gen to match the bitstream spec."
+        )
+
+    supplied: SpecFormatKeys = {**spec_dict, **spec_arch_specs}
     for key, default in DEFAULT_ARCH_SPECS.items():
         if key not in supplied:
             logger.debug(f"{key} missing in bitstream spec; using default {default!r}.")
@@ -97,7 +137,7 @@ def resolve_bitstream_format(spec_dict: SpecFormatKeys) -> BitstreamFormat:
             f"must be less than FRAME_BITS_PER_ROW ({fmt.frame_bits_per_row})"
         )
 
-    selectable_frame_bits = fmt.frame_bits_per_row - fmt.frame_select_width
+    selectable_frame_bits = fmt.column_shift
     if fmt.max_frames_per_col > selectable_frame_bits:
         raise ValueError(
             f"MaxFramesPerCol ({fmt.max_frames_per_col}) exceeds "

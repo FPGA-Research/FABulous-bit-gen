@@ -1,28 +1,8 @@
-"""Bitstream generation utilities for FABulous FPGA fabrics.
+"""Pack tile bits into frames and frames into the binary bitstream.
 
-Binary bitstream structure::
-
-    [ 20-byte sync header           ]
-    for each column (x = 0 ... num_columns-1):
-      for each frame (f = 0 ... MaxFramesPerCol-1):
-        [ frame-select word         ]  - addresses column + frame
-        [ frame data bytes          ]  - num_rows x ceil(FrameBitsPerRow/8) bytes
-    [ desync frame                  ]  - bit DESYNC_BIT set
-
-Frame-select word (FrameBitsPerRow-bit, big-endian) - default layout:
-  - Bits [31:27]: column index (FrameSelectWidth = 5 bits, normal binary order).
-  - Bits [26:21]: unused in the default configuration (always 0).
-  - Bit  [20]:    desync flag (desync_flag) - set only in the trailing desync frame.
-  - Bits [19:0]:  frame strobe - bit ``f`` set selects frame index ``f``
-                  (one-hot, supports up to 20 frames, indices 0-19).
-
-Frame data bytes:
-  Concatenation of FrameBitsPerRow configuration bits from each emitted row
-  of that column, south row first, bit-reversed per row, packed into bytes.
-  South row first is Y descending under ``CoordinateOrigin`` ``top_left``
-  (the default) and Y ascending under ``bottom_left``.
-  Emitted rows are interior-only by default, or all rows when
-  ``include_border_rows`` is enabled.
+The bitstream is the sync header, then a frame-select word and the frame data for
+each frame of each column, then the desync word. ``BitstreamFormat`` defines both
+words, and ``build_csv_and_frame_data`` defines the order of the frame data.
 """
 
 import math
@@ -92,7 +72,10 @@ def build_csv_and_frame_data(
 ) -> tuple[str, list[list[bytes]], set[tuple[int, int]]]:
     """Build the CSV output string, frame byte arrays, and active frame set.
 
-    Border rows (top/bottom) are excluded by default per FABulous convention.
+    Frame data concatenates one row at a time, south row first, with the bits of
+    each row reversed. South first is Y descending for ``CoordinateOrigin.TOP_LEFT``
+    and ascending for ``BOTTOM_LEFT``. The top and bottom border rows are left out
+    unless ``include_border_rows`` is set.
 
     Parameters
     ----------
@@ -227,7 +210,6 @@ def build_binary_bitstream(
 
     total_frames = 0
     written_frames = 0
-    # Add one (frame-select word + frame data) pair per frame per column.
     for col in range(num_columns):
         for frame_idx, frame_data in enumerate(bit_array[col]):
             total_frames += 1
@@ -238,19 +220,7 @@ def build_binary_bitstream(
             ):
                 continue
             written_frames += 1
-            # Frame-select word: column in top bits (address),
-            # frame as one-hot bit (select).
-            frame_select_word = (
-                col
-                << (
-                    bitstream_format.frame_bits_per_row
-                    - bitstream_format.frame_select_width
-                )
-            ) | (1 << frame_idx)
-            bitstream += frame_select_word.to_bytes(
-                math.ceil(bitstream_format.frame_bits_per_row / 8), byteorder="big"
-            )
-            # Frame data: packed config bits for this column/frame across all rows
+            bitstream += bitstream_format.frame_select_word(column=col, frame=frame_idx)
             bitstream += frame_data
 
     if sparse:
@@ -266,9 +236,4 @@ def build_binary_bitstream(
             for col, frames in frames_by_col.items():
                 logger.debug(f"  Column {col} active frames: {frames}")
 
-    # Desync frame signals end-of-bitstream.
-    desync_frame = (1 << bitstream_format.desync_bit).to_bytes(
-        math.ceil(bitstream_format.frame_bits_per_row / 8), byteorder="big"
-    )
-    bitstream += desync_frame
-    return bitstream
+    return bitstream + bitstream_format.desync_word()
