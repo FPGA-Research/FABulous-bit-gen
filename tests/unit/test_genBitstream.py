@@ -18,6 +18,13 @@ from fabulous_bit_gen.bitstream_format import (
     resolve_bitstream_format,
 )
 from fabulous_bit_gen.custom_exception import SpecMissMatch
+from tests.outputs import (
+    blank_bitstream,
+    csv_set_bits,
+    tile_vector,
+    verilog_vectors,
+    vhdl_vectors,
+)
 
 
 class TestGenBitstreamInitialization:
@@ -32,14 +39,20 @@ class TestGenBitstreamInitialization:
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_file.write_text("")
+        fasm_file.write_text("X0Y1.W2MID7.A_I\n")
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
         gen_bitstream(as_arg(fasm_file), as_arg(spec_file), as_arg(output_file))
 
-        for suffix in (".csv", ".vh", ".vhd", ".bin"):
-            assert output_file.with_suffix(suffix).exists()
+        assert csv_set_bits(output_file.with_suffix(".csv").read_text()) == {
+            "X0Y1": {110},
+            "X1Y1": set(),
+        }
+        vectors = {"X0Y1": tile_vector(110), "X1Y1": tile_vector()}
+        assert verilog_vectors(output_file.with_suffix(".vh").read_text()) == vectors
+        assert vhdl_vectors(output_file.with_suffix(".vhd").read_text()) == vectors
+        assert output_file.read_bytes() != blank_bitstream(columns=2, rows=1)
 
     def test_initializes_tile_dicts_with_zeros(
         self, minimal_spec_dict, temp_output_dir
@@ -55,7 +68,14 @@ class TestGenBitstreamInitialization:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        assert output_file.with_suffix(".csv").exists()
+        assert csv_set_bits(output_file.with_suffix(".csv").read_text()) == {
+            "X0Y1": set(),
+            "X1Y1": set(),
+        }
+        assert verilog_vectors(output_file.with_suffix(".vh").read_text()) == {
+            "X0Y1": tile_vector(),
+            "X1Y1": tile_vector(),
+        }
 
     def test_grid_dimensions_calculated_correctly(
         self, minimal_spec_dict, temp_output_dir
@@ -244,8 +264,10 @@ class TestGenBitstreamFasmProcessing:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        csv_path = output_file.with_suffix(".csv")
-        assert csv_path.exists()
+        assert csv_set_bits(output_file.with_suffix(".csv").read_text()) == {
+            "X0Y1": {110},
+            "X1Y1": set(),
+        }
 
     def test_feature_with_value_0(
         self,
@@ -502,6 +524,8 @@ class TestGenBitstreamVersionCompat:
         spec["TileSpecs"]["X0Y1"] = {"A.I0mux": {10: "1"}}
         spec["TileSpecs_No_Mask"]["X0Y1"] = {"A.I0mux": {10: "1"}}
         self._run("X0Y1.A.IOmux", spec, temp_output_dir, mocker)
+        csv = (temp_output_dir / "output.csv").read_text()
+        assert csv_set_bits(csv) == {"X0Y1": {10}, "X1Y1": set()}
 
     def test_unrelated_feature_not_remapped(
         self, minimal_spec_dict, temp_output_dir, mocker
@@ -522,7 +546,10 @@ class TestGenBitstreamVersionCompat:
         spec = self._spec_with_iomux(minimal_spec_dict, "1.0")
         spec["TileSpecs"]["X0Y1"] = {"A.I0mux": {10: "1"}}
         spec["TileSpecs_No_Mask"]["X0Y1"] = {"A.I0mux": {10: "1"}}
-        self._run("X0Y1.A.I0mux", spec, temp_output_dir, mocker)
+        mock_logger = self._run("X0Y1.A.I0mux", spec, temp_output_dir, mocker)
+        mock_logger.warning.assert_not_called()
+        csv = (temp_output_dir / "output.csv").read_text()
+        assert csv_set_bits(csv) == {"X0Y1": {10}, "X1Y1": set()}
 
 
 class TestGenBitstreamErrorHandling:
@@ -655,7 +682,7 @@ class TestGenBitstreamFaultCases:
             pickle.dump(incomplete_spec, f)
 
         gen_bitstream(fasm_file, spec_file, output_file)
-        assert output_file.exists()
+        assert output_file.read_bytes() == blank_bitstream(columns=1, rows=0)
 
     def test_spec_dict_missing_tilemap(self, temp_output_dir) -> None:
         """Spec dict missing TileMap should raise KeyError."""
@@ -736,7 +763,7 @@ class TestGenBitstreamFaultCases:
             pickle.dump(incomplete_spec, f)
 
         gen_bitstream(fasm_file, spec_file, output_file)
-        assert output_file.exists()
+        assert output_file.read_bytes() == blank_bitstream(columns=1, rows=0)
 
     def test_archspecs_missing_framebitsperrow(self, temp_output_dir) -> None:
         """ArchSpecs missing FrameBitsPerRow should use fallback value."""
@@ -757,7 +784,7 @@ class TestGenBitstreamFaultCases:
             pickle.dump(incomplete_spec, f)
 
         gen_bitstream(fasm_file, spec_file, output_file)
-        assert output_file.exists()
+        assert output_file.read_bytes() == blank_bitstream(columns=1, rows=0)
 
     def test_resolve_bitstream_format_warns_when_using_defaults(self, mocker) -> None:
         """Missing format fields should emit fallback debug logs during resolution."""
@@ -820,10 +847,11 @@ class TestGenBitstreamFaultCases:
                 {"ArchSpecs": {"FrameSelectWidth": 32, "FrameBitsPerRow": 32}}
             )
 
-    def test_resolve_format_raises_when_desync_bit_too_large(self) -> None:
+    @pytest.mark.parametrize("desync_bit", [27, 32], ids=["first_column_bit", "above"])
+    def test_resolve_format_raises_when_desync_bit_too_large(self, desync_bit) -> None:
         """DESYNC_BIT >= selectable frame bits should raise ValueError."""
         with pytest.raises(ValueError, match="DESYNC_BIT.*must be less than"):
-            resolve_bitstream_format({"ArchSpecs": {"DesyncBit": 32}})
+            resolve_bitstream_format({"ArchSpecs": {"DesyncBit": desync_bit}})
 
     def test_resolve_format_raises_when_desync_bit_overlaps_frame_strobe(self) -> None:
         """DESYNC_BIT inside frame strobe range should raise ValueError."""
@@ -838,6 +866,28 @@ class TestGenBitstreamFaultCases:
                     }
                 }
             )
+
+    def test_grid_as_wide_as_frame_select_width_allows_is_accepted(
+        self, temp_output_dir
+    ) -> None:
+        """FRAME_SELECT_WIDTH=2 addresses 4 columns, X0 to X3."""
+        spec_dict = {
+            "ArchSpecs": {"FrameSelectWidth": 2},
+            "TileMap": {f"X{x}Y{y}": "NULL" for x in range(4) for y in range(3)},
+            "TileSpecs": {},
+            "TileSpecs_No_Mask": {},
+            "FrameMap": {"NULL": {}},
+        }
+        spec_file = temp_output_dir / "spec.bin"
+        fasm_file = temp_output_dir / "test.fasm"
+        output_file = temp_output_dir / "output.bin"
+        spec_file.write_bytes(pickle.dumps(spec_dict))
+        fasm_file.write_text("")
+
+        gen_bitstream(fasm_file, spec_file, output_file)
+
+        csv = output_file.with_suffix(".csv").read_text()
+        assert set(csv_set_bits(csv)) == {f"X{x}Y1" for x in range(4)}
 
     def test_genbitstream_raises_when_grid_wider_than_frame_select_width(
         self, temp_output_dir
@@ -973,7 +1023,8 @@ class TestGenBitstreamEdgeCases:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        assert output_file.exists()
+        assert output_file.read_bytes() == blank_bitstream(columns=10, rows=8)
+        assert len(csv_set_bits(output_file.with_suffix(".csv").read_text())) == 80
 
     def test_tile_with_leading_zeros_in_coords_is_treated_as_sparse_grid(
         self, temp_output_dir
@@ -998,7 +1049,9 @@ class TestGenBitstreamEdgeCases:
         fasm_file.write_text("")
 
         gen_bitstream(fasm_file, spec_file, output_file)
-        assert output_file.exists()
+        csv = output_file.with_suffix(".csv").read_text()
+        tiles = [line for line in csv.splitlines() if line.startswith("X")]
+        assert tiles == ["X0Y1,NULL,0,1", "X1Y1,NULL,1,1"]
 
     def test_single_column_grid(self, temp_output_dir) -> None:
         """Grid with single column should work."""
@@ -1022,7 +1075,10 @@ class TestGenBitstreamEdgeCases:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        assert output_file.exists()
+        assert output_file.read_bytes() == blank_bitstream(columns=1, rows=1)
+        assert csv_set_bits(output_file.with_suffix(".csv").read_text()) == {
+            "X0Y1": set()
+        }
 
     def test_feature_with_empty_bit_mapping(self, temp_output_dir) -> None:
         """Feature with empty bit mapping dictionary should not crash."""
@@ -1046,7 +1102,9 @@ class TestGenBitstreamEdgeCases:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        assert output_file.exists()
+        assert csv_set_bits(output_file.with_suffix(".csv").read_text()) == {
+            "X0Y1": set()
+        }
 
     def test_bit_index_at_boundary(self, temp_output_dir) -> None:
         """Bit index at MaxFramesPerCol * FrameBitsPerRow - 1 should work."""
@@ -1071,7 +1129,9 @@ class TestGenBitstreamEdgeCases:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        assert output_file.exists()
+        assert csv_set_bits(output_file.with_suffix(".csv").read_text()) == {
+            "X0Y1": {max_index}
+        }
 
     def test_output_path_with_spaces(
         self,
@@ -1092,7 +1152,11 @@ class TestGenBitstreamEdgeCases:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        assert output_file.exists()
+        assert output_file.read_bytes() == blank_bitstream(columns=2, rows=1)
+        assert csv_set_bits(output_file.with_suffix(".csv").read_text()) == {
+            "X0Y1": set(),
+            "X1Y1": set(),
+        }
 
     def test_relative_path_output(
         self,
@@ -1112,7 +1176,9 @@ class TestGenBitstreamEdgeCases:
         monkeypatch.chdir(temp_output_dir)
         gen_bitstream(fasm_file, spec_file, Path("output.bin"))
 
-        assert (temp_output_dir / "output.bin").exists()
+        assert (temp_output_dir / "output.bin").read_bytes() == blank_bitstream(
+            columns=2, rows=1
+        )
 
 
 class TestGenBitstreamNullTileHandling:
@@ -1233,8 +1299,10 @@ class TestGenBitstreamCsvOutput:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        csv_path = output_file.with_suffix(".csv")
-        assert csv_path.exists()
+        assert csv_set_bits(output_file.with_suffix(".csv").read_text()) == {
+            "X0Y1": set(),
+            "X1Y1": set(),
+        }
 
     def test_csv_tile_line_format(
         self,
@@ -1331,8 +1399,10 @@ class TestGenBitstreamVhdlOutput:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        vhd_path = output_file.with_suffix(".vhd")
-        assert vhd_path.exists()
+        assert vhdl_vectors(output_file.with_suffix(".vhd").read_text()) == {
+            "X0Y1": tile_vector(),
+            "X1Y1": tile_vector(),
+        }
 
     def test_vhdl_package_header(
         self,
@@ -1401,8 +1471,10 @@ class TestGenBitstreamVerilogOutput:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        vh_path = output_file.with_suffix(".vh")
-        assert vh_path.exists()
+        assert verilog_vectors(output_file.with_suffix(".vh").read_text()) == {
+            "X0Y1": tile_vector(),
+            "X1Y1": tile_vector(),
+        }
 
     def test_verilog_define_format(
         self,
@@ -1484,7 +1556,7 @@ class TestGenBitstreamCommentLines:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        assert output_file.with_suffix(".csv").exists()
+        assert output_file.read_bytes() == blank_bitstream(columns=2, rows=1)
 
 
 class TestGenBitstreamCsvRowBoundaries:
@@ -1599,7 +1671,7 @@ class TestGenBitstreamBinaryOutput:
 
         gen_bitstream(fasm_file, spec_file, output_file)
 
-        assert output_file.exists()
+        assert output_file.read_bytes() == blank_bitstream(columns=2, rows=1)
 
     def test_bitstream_header_bytes(
         self,

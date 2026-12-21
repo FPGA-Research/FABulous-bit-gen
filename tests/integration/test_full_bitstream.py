@@ -12,6 +12,7 @@ from fabulous_bit_gen.bitstream_format import (
     resolve_bitstream_format,
 )
 from fabulous_bit_gen.frames import compute_grid_size
+from tests.outputs import csv_set_bits, verilog_vectors, vhdl_vectors
 
 _TILE_KEY = re.compile(r"^X(\d+)Y(\d+)")
 
@@ -29,26 +30,6 @@ def _mirror_tile_key(key: str, num_rows: int) -> str:
 
 class TestFullBitstreamIntegration:
     """Integration tests run against every test design."""
-
-    def test_all_output_files_created(
-        self,
-        real_spec_dict,
-        design,
-        temp_output_dir,
-    ) -> None:
-        """All 4 output files should be created."""
-        spec_file = temp_output_dir / "spec.bin"
-        output_base = temp_output_dir / "output"
-
-        with spec_file.open("wb") as f:
-            pickle.dump(real_spec_dict, f)
-
-        gen_bitstream(design.fasm_path, spec_file, output_base.with_suffix(".bin"))
-
-        assert output_base.with_suffix(".bin").exists()
-        assert output_base.with_suffix(".csv").exists()
-        assert output_base.with_suffix(".vh").exists()
-        assert output_base.with_suffix(".vhd").exists()
 
     def test_bitstream_output_matches_expected(
         self, real_spec_dict, design, temp_output_dir
@@ -173,45 +154,43 @@ class TestFullBitstreamIntegration:
 class TestFullBitstreamIntegrationFaultCases:
     """Fault case integration tests with real test data."""
 
-    def test_empty_fasm_file_produces_valid_output(
-        self, real_spec_dict, temp_output_dir
+    @pytest.mark.parametrize(
+        "fasm",
+        ["", "# This is a comment\n# Another comment\n"],
+        ids=["empty", "comments_only"],
+    )
+    def test_fasm_without_features_configures_nothing(
+        self, fasm, real_spec_dict, temp_output_dir
     ) -> None:
-        """Empty FASM file should produce valid output with all zeros."""
+        """A FASM file without features leaves every configuration bit at 0."""
         spec_file = temp_output_dir / "spec.bin"
-        fasm_file = temp_output_dir / "empty.fasm"
+        fasm_file = temp_output_dir / "blank.fasm"
         output_base = temp_output_dir / "output"
-
         with spec_file.open("wb") as f:
             pickle.dump(real_spec_dict, f)
-
-        fasm_file.write_text("")
+        fasm_file.write_text(fasm)
 
         gen_bitstream(fasm_file, spec_file, output_base.with_suffix(".bin"))
 
-        assert output_base.with_suffix(".bin").exists()
-        assert output_base.with_suffix(".csv").exists()
-        assert output_base.with_suffix(".vh").exists()
-        assert output_base.with_suffix(".vhd").exists()
-
-    def test_fasm_file_with_comments_only(
-        self,
-        real_spec_dict,
-        temp_output_dir,
-    ) -> None:
-        """FASM file with only comments should produce valid output."""
-        spec_file = temp_output_dir / "spec.bin"
-        fasm_file = temp_output_dir / "comments.fasm"
-        output_base = temp_output_dir / "output"
-
-        with spec_file.open("wb") as f:
-            pickle.dump(real_spec_dict, f)
-
-        fasm_file.write_text("# This is a comment\n# Another comment\n")
-
-        gen_bitstream(fasm_file, spec_file, output_base.with_suffix(".bin"))
-
-        assert output_base.with_suffix(".bin").exists()
-        assert output_base.with_suffix(".csv").exists()
+        num_columns, num_rows = compute_grid_size(
+            {tile: [] for tile in real_spec_dict["TileMap"]}
+        )
+        memory, written = _decode_bitstream_to_frame_memory(
+            output_base.with_suffix(".bin").read_bytes(),
+            num_rows - 2,
+            num_columns,
+        )
+        assert len(written) == num_columns * 20
+        assert not any(any(data) for data in memory.values())
+        csv_bits = csv_set_bits(output_base.with_suffix(".csv").read_text())
+        assert csv_bits
+        assert not any(csv_bits.values())
+        for vectors in (
+            verilog_vectors(output_base.with_suffix(".vh").read_text()),
+            vhdl_vectors(output_base.with_suffix(".vhd").read_text()),
+        ):
+            assert vectors
+            assert {vector.strip("0") for vector in vectors.values()} == {""}
 
     def test_spec_file_not_found(self, test_data_dir, temp_output_dir) -> None:
         """Missing spec file should raise FileNotFoundError."""
