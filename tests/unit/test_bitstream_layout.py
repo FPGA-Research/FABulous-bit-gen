@@ -134,7 +134,7 @@ def run_gen_bitstream(*, output_dir: Path, spec: dict[str, Any], fasm: str) -> O
     output_base = output_dir / "top.bin"
     spec_file.write_bytes(pickle.dumps(spec))
     fasm_file.write_text(fasm)
-    gen_bitstream(str(fasm_file), str(spec_file), str(output_base))
+    gen_bitstream(fasm_file, spec_file, output_base)
     return Outputs(
         binary=output_base.read_bytes(),
         csv=output_base.with_suffix(".csv").read_text(),

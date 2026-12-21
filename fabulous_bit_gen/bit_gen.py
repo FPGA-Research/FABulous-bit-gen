@@ -565,21 +565,21 @@ def _build_binary_bitstream(
 
 
 def gen_bitstream(
-    fasm_file: str,
-    spec_file: str,
-    bitstream_file: str,
+    fasm_file: str | Path,
+    spec_file: str | Path,
+    bitstream_file: str | Path,
     sparse: bool = False,
 ) -> None:
     """Generate bitstream outputs (.csv, .vh, .vhd, .bin) from a FASM file and spec.
 
     Parameters
     ----------
-    fasm_file : str
+    fasm_file : str | Path
         Path to the FASM file.
-    spec_file : str
+    spec_file : str | Path
         Path to the pickle spec file
         (``TileMap``, ``TileSpecs``, ``FrameMap``, ``ArchSpecs``, ...).
-    bitstream_file : str
+    bitstream_file : str | Path
         Base output path; extension is replaced for each output format.
     sparse : bool
         When ``True``, generate a sparse binary ``.bin`` bitstream that omits
@@ -594,13 +594,18 @@ def gen_bitstream(
         If the bitstream format is invalid or the grid exceeds
         ``FRAME_SELECT_WIDTH`` capacity.
     """
-    canonical_fasm = parse_file(fasm_file).canonical()
+    fasm_path, spec_path, output_base = (
+        Path(fasm_file),
+        Path(spec_file),
+        Path(bitstream_file),
+    )
+    canonical_fasm = parse_file(fasm_path).canonical()
     if not canonical_fasm:
         logger.warning(
             "FASM file contains no features; the generated bitstream will be all zeros."
         )
 
-    with Path(spec_file).open("rb") as f:
+    with spec_path.open("rb") as f:
         spec_dict = pickle.load(f)
 
     bitstream_format = _resolve_bitstream_format(spec_dict)
@@ -646,15 +651,10 @@ def gen_bitstream(
         sparse=sparse,
     )
 
-    output_path = Path(bitstream_file)
-    with output_path.with_suffix(".csv").open("w") as f:
-        f.write(csv_str)
-    with output_path.with_suffix(".vh").open("w") as f:
-        f.write(verilog_str)
-    with output_path.with_suffix(".vhd").open("w") as f:
-        f.write(vhdl_str)
-    with output_path.with_suffix(".bin").open("wb") as f:
-        f.write(bitstream_bytes)
+    output_base.with_suffix(".csv").write_text(csv_str)
+    output_base.with_suffix(".vh").write_text(verilog_str)
+    output_base.with_suffix(".vhd").write_text(vhdl_str)
+    output_base.with_suffix(".bin").write_bytes(bitstream_bytes)
 
     if carry_mux_remaps:
         logger.warning(
