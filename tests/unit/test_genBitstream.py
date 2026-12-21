@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from fabulous_bit_gen.bit_gen import (
+from fabulous_bit_gen.bit_gen import gen_bitstream
+from fabulous_bit_gen.bitstream_format import (
     DESYNC_BIT,
     FRAME_BITS_PER_ROW,
     FRAME_SELECT_WIDTH,
     MAX_FRAMES_PER_COL,
     SYNC_HEADER_HEX,
     CoordinateOrigin,
-    _resolve_bitstream_format,
-    gen_bitstream,
+    resolve_bitstream_format,
 )
 from fabulous_bit_gen.custom_exception import SpecMissMatch
 
@@ -761,8 +761,8 @@ class TestGenBitstreamFaultCases:
 
     def test_resolve_bitstream_format_warns_when_using_defaults(self, mocker) -> None:
         """Missing format fields should emit fallback debug logs during resolution."""
-        mock_logger = mocker.patch("fabulous_bit_gen.bit_gen.logger")
-        resolved = _resolve_bitstream_format({"ArchSpecs": {}})
+        mock_logger = mocker.patch("fabulous_bit_gen.bitstream_format.logger")
+        resolved = resolve_bitstream_format({"ArchSpecs": {}})
 
         assert resolved.frame_bits_per_row == FRAME_BITS_PER_ROW
         assert resolved.max_frames_per_col == MAX_FRAMES_PER_COL
@@ -776,17 +776,15 @@ class TestGenBitstreamFaultCases:
 
     def test_resolve_format_uses_fabulous_version_from_spec(self, mocker) -> None:
         """FABulousVersion present in spec should be used as-is."""
-        mocker.patch("fabulous_bit_gen.bit_gen.logger")
-        resolved = _resolve_bitstream_format(
-            {"FABulousVersion": "2.0", "ArchSpecs": {}}
-        )
+        mocker.patch("fabulous_bit_gen.bitstream_format.logger")
+        resolved = resolve_bitstream_format({"FABulousVersion": "2.0", "ArchSpecs": {}})
 
         assert resolved.fabulous_version == "2.0"
 
     def test_resolve_format_uses_multi_clk_domains_from_spec(self, mocker) -> None:
         """MultiClkDomains present in spec should be used as-is."""
-        mocker.patch("fabulous_bit_gen.bit_gen.logger")
-        resolved = _resolve_bitstream_format({"MultiClkDomains": True, "ArchSpecs": {}})
+        mocker.patch("fabulous_bit_gen.bitstream_format.logger")
+        resolved = resolve_bitstream_format({"MultiClkDomains": True, "ArchSpecs": {}})
 
         assert resolved.multi_clk_domains is True
 
@@ -795,8 +793,8 @@ class TestGenBitstreamFaultCases:
         self, mocker, origin: CoordinateOrigin
     ) -> None:
         """CoordinateOrigin present in ArchSpecs should be used as-is."""
-        mocker.patch("fabulous_bit_gen.bit_gen.logger")
-        resolved = _resolve_bitstream_format(
+        mocker.patch("fabulous_bit_gen.bitstream_format.logger")
+        resolved = resolve_bitstream_format(
             {"ArchSpecs": {"CoordinateOrigin": origin.value}}
         )
 
@@ -804,33 +802,33 @@ class TestGenBitstreamFaultCases:
 
     def test_resolve_format_raises_on_unknown_coordinate_origin(self, mocker) -> None:
         """An unknown CoordinateOrigin value raises ValueError."""
-        mocker.patch("fabulous_bit_gen.bit_gen.logger")
+        mocker.patch("fabulous_bit_gen.bitstream_format.logger")
         with pytest.raises(ValueError, match="top_right"):
-            _resolve_bitstream_format({"ArchSpecs": {"CoordinateOrigin": "top_right"}})
+            resolve_bitstream_format({"ArchSpecs": {"CoordinateOrigin": "top_right"}})
 
     def test_resolve_format_raises_when_max_frames_exceeds_select_bits(self) -> None:
         """MaxFramesPerCol exceeding selectable frame bits raises ValueError."""
         with pytest.raises(ValueError, match="MaxFramesPerCol.*exceeds"):
-            _resolve_bitstream_format(
+            resolve_bitstream_format(
                 {"ArchSpecs": {"MaxFramesPerCol": 33, "FrameBitsPerRow": 32}}
             )
 
     def test_resolve_format_raises_when_frame_select_width_too_large(self) -> None:
         """FrameSelectWidth >= FrameBitsPerRow should raise ValueError."""
         with pytest.raises(ValueError, match="FRAME_SELECT_WIDTH.*must be less than"):
-            _resolve_bitstream_format(
+            resolve_bitstream_format(
                 {"ArchSpecs": {"FrameSelectWidth": 32, "FrameBitsPerRow": 32}}
             )
 
     def test_resolve_format_raises_when_desync_bit_too_large(self) -> None:
         """DESYNC_BIT >= selectable frame bits should raise ValueError."""
         with pytest.raises(ValueError, match="DESYNC_BIT.*must be less than"):
-            _resolve_bitstream_format({"ArchSpecs": {"DesyncBit": 32}})
+            resolve_bitstream_format({"ArchSpecs": {"DesyncBit": 32}})
 
     def test_resolve_format_raises_when_desync_bit_overlaps_frame_strobe(self) -> None:
         """DESYNC_BIT inside frame strobe range should raise ValueError."""
         with pytest.raises(ValueError, match="DESYNC_BIT.*must be >= MaxFramesPerCol"):
-            _resolve_bitstream_format(
+            resolve_bitstream_format(
                 {
                     "ArchSpecs": {
                         "MaxFramesPerCol": 21,

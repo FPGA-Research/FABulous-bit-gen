@@ -1,4 +1,4 @@
-"""Bitstream generation utilities for FABulous FPGA fabrics.
+"""Pipeline from a FASM file and a spec pickle to .csv, .vh, .vhd and .bin.
 
 Binary bitstream structure::
 
@@ -28,117 +28,21 @@ Frame data bytes:
 import math
 import pickle
 import re
-from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 
 from fasm_toolkit import FasmFile, parse_file
 from loguru import logger
 
+from fabulous_bit_gen.bitstream_format import (
+    BitstreamFormat,
+    CoordinateOrigin,
+    resolve_bitstream_format,
+)
 from fabulous_bit_gen.custom_exception import SpecMissMatch
-
-FRAME_BITS_PER_ROW: int = 32
-"""Default width of the both frame-select and frame-data words."""
-
-FRAME_SELECT_WIDTH: int = 5
-"""Width of the column-index field in the frame-select word."""
-
-MAX_FRAMES_PER_COL: int = 20
-"""Default number of one-hot frame strobe bits used per column."""
-
-SYNC_HEADER_HEX: str = "00AAFF01000000010000000000000000FAB0FAB1"
-"""Default FABulous sync header that opens every bitstream."""
-
-DESYNC_BIT: int = 20
-"""Bit position of the desync flag inside the frame-select word.
-
-Must be >= MaxFramesPerCol (outside frame strobe range)
-and < FRAME_BITS_PER_ROW - FRAME_SELECT_WIDTH (outside column-index field).
-"""
-
-FABULOUS_VERSION: str = "1.0"
-"""Default FABulous version string."""
-
-
-class CoordinateOrigin(StrEnum):
-    """Grid corner that holds tile coordinate X0Y0 in the spec and FASM."""
-
-    TOP_LEFT = "top_left"
-    BOTTOM_LEFT = "bottom_left"
-
+from fabulous_bit_gen.spec import BitstreamSpec
 
 _CARRY_MUX_ALIAS: dict[str, str] = {"I0mux": "IOmux", "IOmux": "I0mux"}
 """Both spellings of the LUT carry-in mux config bit, each mapped to the other."""
-
-
-@dataclass(frozen=True)
-class BitstreamFormat:
-    """Typed bitstream wire-format settings resolved from spec/defaults."""
-
-    frame_bits_per_row: int
-    max_frames_per_col: int
-    sync_header_hex: str
-    frame_select_width: int
-    desync_bit: int
-    include_border_rows: bool = False
-    fabulous_version: str = "1.0"
-    multi_clk_domains: bool = False
-    coordinate_origin: CoordinateOrigin = CoordinateOrigin.TOP_LEFT
-
-
-def _resolve_bitstream_format(spec_dict: dict) -> BitstreamFormat:
-    """Resolve bitstream-format settings from spec dict once with fallbacks."""
-
-    def pick(key: str, default: int | str | bool) -> int | str | bool:
-        """Return key from ArchSpecs, then spec_dict top level, then default."""
-        arch_specs = spec_dict.get("ArchSpecs", {})
-        if key in arch_specs:
-            return arch_specs[key]
-        if key in spec_dict:
-            return spec_dict[key]
-        logger.debug(f"{key} missing in bitstream spec; using default {default!r}.")
-        return default
-
-    fmt = BitstreamFormat(
-        frame_bits_per_row=int(pick("FrameBitsPerRow", FRAME_BITS_PER_ROW)),
-        max_frames_per_col=int(pick("MaxFramesPerCol", MAX_FRAMES_PER_COL)),
-        sync_header_hex=str(pick("SyncHeaderHex", SYNC_HEADER_HEX)),
-        frame_select_width=int(pick("FrameSelectWidth", FRAME_SELECT_WIDTH)),
-        desync_bit=int(pick("DesyncBit", DESYNC_BIT)),
-        include_border_rows=bool(pick("IncludeBorderRows", False)),
-        fabulous_version=str(pick("FABulousVersion", FABULOUS_VERSION)),
-        multi_clk_domains=bool(pick("MultiClkDomains", False)),
-        coordinate_origin=CoordinateOrigin(
-            str(pick("CoordinateOrigin", CoordinateOrigin.TOP_LEFT))
-        ),
-    )
-
-    if fmt.frame_select_width + 1 > fmt.frame_bits_per_row:
-        raise ValueError(
-            f"FRAME_SELECT_WIDTH ({fmt.frame_select_width}) (+ 1 DESYNC_BIT) "
-            f"must be less than FRAME_BITS_PER_ROW ({fmt.frame_bits_per_row})"
-        )
-
-    selectable_frame_bits = fmt.frame_bits_per_row - fmt.frame_select_width
-    if fmt.max_frames_per_col > selectable_frame_bits:
-        raise ValueError(
-            f"MaxFramesPerCol ({fmt.max_frames_per_col}) exceeds "
-            "FRAME_BITS_PER_ROW minus FRAME_SELECT_WIDTH "
-            f"({selectable_frame_bits}): frame index would overlap the "
-            "column index bits"
-        )
-    if fmt.desync_bit < fmt.max_frames_per_col:
-        raise ValueError(
-            f"DESYNC_BIT ({fmt.desync_bit}) must be >= MaxFramesPerCol "
-            f"({fmt.max_frames_per_col}) so it does not overlap frame strobe bits"
-        )
-    if fmt.desync_bit >= selectable_frame_bits:
-        raise ValueError(
-            f"DESYNC_BIT ({fmt.desync_bit}) must be less than "
-            f"{selectable_frame_bits} so it does not overlap "
-            "the column select bits in the frame-select word"
-        )
-    return fmt
 
 
 def bitstring_to_bytes(s: str) -> bytes:
@@ -159,7 +63,7 @@ def bitstring_to_bytes(s: str) -> bytes:
 
 def _apply_fasm_features(
     canonical_fasm: FasmFile,
-    spec_dict: dict,
+    spec_dict: BitstreamSpec,
     tile_bits: dict[str, list[int]],
     tile_bits_no_mask: dict[str, list[int]],
     bitstream_format: BitstreamFormat,
@@ -170,7 +74,7 @@ def _apply_fasm_features(
     ----------
     canonical_fasm : FasmFile
         Canonical FASM: one width-one, value-one feature per line.
-    spec_dict : dict
+    spec_dict : BitstreamSpec
         Must contain ``TileMap``, ``TileSpecs``, and ``TileSpecs_No_Mask``.
     tile_bits : dict[str, list[int]]
         Masked per-tile bit array, mutated in place.
@@ -305,7 +209,7 @@ def _compute_grid_size(tile_bits: dict[str, list[int]]) -> tuple[int, int]:
     """
     num_columns = 0
     num_rows = 0
-    tile_coord_re: re.Pattern = re.compile(r"X(\d+)Y(\d+)")
+    tile_coord_re: re.Pattern[str] = re.compile(r"X(\d+)Y(\d+)")
 
     for tile_key in tile_bits:
         coords_match = tile_coord_re.fullmatch(tile_key)
@@ -318,7 +222,7 @@ def _compute_grid_size(tile_bits: dict[str, list[int]]) -> tuple[int, int]:
 
 def _build_hdl_strings(
     tile_bits_no_mask: dict[str, list[int]],
-    spec_dict: dict,
+    spec_dict: BitstreamSpec,
     bitstream_format: BitstreamFormat,
 ) -> tuple[str, str]:
     """Build Verilog (.vh) and VHDL (.vhd) emulation bitstream constant strings.
@@ -330,7 +234,7 @@ def _build_hdl_strings(
     ----------
     tile_bits_no_mask : dict[str, list[int]]
         Unmasked per-tile bit arrays.
-    spec_dict : dict
+    spec_dict : BitstreamSpec
         Must contain ``TileMap`` and ``FrameMap``.
     bitstream_format : BitstreamFormat
         Supplies frame dimensions and ``include_border_rows``.
@@ -374,7 +278,7 @@ def _build_hdl_strings(
 
 def _build_csv_and_frame_data(
     tile_bits: dict[str, list[int]],
-    spec_dict: dict,
+    spec_dict: BitstreamSpec,
     num_rows: int,
     num_columns: int,
     bitstream_format: BitstreamFormat,
@@ -382,13 +286,16 @@ def _build_csv_and_frame_data(
 ) -> tuple[str, list[list[bytes]], set[tuple[int, int]]]:
     """Build the CSV output string, frame byte arrays, and active frame set.
 
-    Border rows (top/bottom) are excluded by default per FABulous convention.
+    Frame data concatenates one row at a time, south row first, with the bits of
+    each row reversed. South first is Y descending for ``CoordinateOrigin.TOP_LEFT``
+    and ascending for ``BOTTOM_LEFT``. The top and bottom border rows are left out
+    unless ``include_border_rows`` is set.
 
     Parameters
     ----------
     tile_bits : dict[str, list[int]]
         Masked per-tile bit arrays.
-    spec_dict : dict
+    spec_dict : BitstreamSpec
         Must contain ``TileMap``.
     num_rows : int
         Total row count from ``_compute_grid_size``.
@@ -517,7 +424,6 @@ def _build_binary_bitstream(
 
     total_frames = 0
     written_frames = 0
-    # Add one (frame-select word + frame data) pair per frame per column.
     for col in range(num_columns):
         for frame_idx, frame_data in enumerate(bit_array[col]):
             total_frames += 1
@@ -528,19 +434,7 @@ def _build_binary_bitstream(
             ):
                 continue
             written_frames += 1
-            # Frame-select word: column in top bits (address),
-            # frame as one-hot bit (select).
-            frame_select_word = (
-                col
-                << (
-                    bitstream_format.frame_bits_per_row
-                    - bitstream_format.frame_select_width
-                )
-            ) | (1 << frame_idx)
-            bitstream += frame_select_word.to_bytes(
-                math.ceil(bitstream_format.frame_bits_per_row / 8), byteorder="big"
-            )
-            # Frame data: packed config bits for this column/frame across all rows
+            bitstream += bitstream_format.frame_select_word(column=col, frame=frame_idx)
             bitstream += frame_data
 
     if sparse:
@@ -556,12 +450,7 @@ def _build_binary_bitstream(
             for col, frames in frames_by_col.items():
                 logger.debug(f"  Column {col} active frames: {frames}")
 
-    # Desync frame signals end-of-bitstream.
-    desync_frame = (1 << bitstream_format.desync_bit).to_bytes(
-        math.ceil(bitstream_format.frame_bits_per_row / 8), byteorder="big"
-    )
-    bitstream += desync_frame
-    return bitstream
+    return bitstream + bitstream_format.desync_word()
 
 
 def gen_bitstream(
@@ -606,14 +495,11 @@ def gen_bitstream(
         )
 
     with spec_path.open("rb") as f:
-        spec_dict = pickle.load(f)
+        spec_dict: BitstreamSpec = pickle.load(f)
 
-    bitstream_format = _resolve_bitstream_format(spec_dict)
+    bitstream_format = resolve_bitstream_format(spec_dict)
 
-    # initialized zero-filled bit arrays for masked and unmasked bitstreams
-    total_bits = (
-        bitstream_format.max_frames_per_col * bitstream_format.frame_bits_per_row
-    )
+    total_bits = bitstream_format.bits_per_tile
     tile_bits = {tile: [0] * total_bits for tile in spec_dict["TileMap"]}
     tile_bits_no_mask = {tile: [0] * total_bits for tile in spec_dict["TileMap"]}
 
@@ -622,12 +508,11 @@ def gen_bitstream(
     )
 
     num_columns, num_rows = _compute_grid_size(tile_bits)
-    max_addressable_columns = 2**bitstream_format.frame_select_width
-    if num_columns > max_addressable_columns:
+    if num_columns > bitstream_format.max_columns:
         raise ValueError(
             f"Grid has {num_columns} columns but FRAME_SELECT_WIDTH "
             f"({bitstream_format.frame_select_width}) can only address "
-            f"{max_addressable_columns}: column index would overflow "
+            f"{bitstream_format.max_columns}: column index would overflow "
             "the frame-select word"
         )
     verilog_str, vhdl_str = _build_hdl_strings(
@@ -664,5 +549,4 @@ def gen_bitstream(
         )
 
 
-# Keep backwards-compatible function name
 genBitstream = gen_bitstream
