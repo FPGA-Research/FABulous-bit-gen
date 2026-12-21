@@ -1,7 +1,26 @@
 """Verilog and VHDL emulation constants built from the unmasked tile bits."""
 
+from string import Template
+
 from fabulous_bit_gen.bitstream_format import BitstreamFormat
 from fabulous_bit_gen.spec import BitstreamSpec
+
+VERILOG_DEFINE = Template("""\
+// $tile, $tile_type
+`define Tile_${tile}_Emulate_Bitstream $size'b$bits
+""")
+
+VHDL_CONSTANT = Template("""\
+--$tile, $tile_type
+constant Tile_${tile}_Emulate_Bitstream : std_logic_vector($size-1 downto 0) := "$bits";
+""")
+
+VHDL_PACKAGE = Template("""\
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+
+package emulate_bitstream is
+${constants}end package emulate_bitstream;""")
 
 
 def build_hdl_strings(
@@ -28,14 +47,8 @@ def build_hdl_strings(
     tuple[str, str]
         ``(verilog_str, vhdl_str)``.
     """
-    total_bits = (
-        bitstream_format.max_frames_per_col * bitstream_format.frame_bits_per_row
-    )
-
-    verilog_str = ""
-    vhdl_str = (
-        "library IEEE;\nuse IEEE.STD_LOGIC_1164.ALL;\n\npackage emulate_bitstream is\n"
-    )
+    verilog_defines: list[str] = []
+    vhdl_constants: list[str] = []
     for tile_key, bits in tile_bits_no_mask.items():
         tile_type = spec_dict["TileMap"][tile_key]
         frame_map_entry = spec_dict["FrameMap"].get(tile_type, {})
@@ -44,17 +57,15 @@ def build_hdl_strings(
         ):
             continue
 
-        verilog_str += f"// {tile_key}, {tile_type}\n"
-        verilog_str += f"`define Tile_{tile_key}_Emulate_Bitstream {total_bits}'b"
-
-        vhdl_str += f"--{tile_key}, {tile_type}\n"
-        vhdl_str += (
-            f"constant Tile_{tile_key}_Emulate_Bitstream : std_logic_vector("
-            f'{total_bits}-1 downto 0) := "'
-        )
-
-        bit_vec = "".join(map(str, reversed(bits)))
-        verilog_str += bit_vec + "\n"
-        vhdl_str += bit_vec + '";\n'
-    vhdl_str += "end package emulate_bitstream;"
-    return verilog_str, vhdl_str
+        fields = {
+            "tile": tile_key,
+            "tile_type": tile_type,
+            "size": bitstream_format.bits_per_tile,
+            "bits": "".join(map(str, reversed(bits))),
+        }
+        verilog_defines.append(VERILOG_DEFINE.substitute(fields))
+        vhdl_constants.append(VHDL_CONSTANT.substitute(fields))
+    return (
+        "".join(verilog_defines),
+        VHDL_PACKAGE.substitute(constants="".join(vhdl_constants)),
+    )
