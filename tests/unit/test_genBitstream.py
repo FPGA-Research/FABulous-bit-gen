@@ -1,4 +1,4 @@
-"""Tests for genBitstream function with comprehensive mocking."""
+"""Tests for the gen_bitstream pipeline."""
 
 import copy
 import pickle
@@ -24,7 +24,7 @@ class TestGenBitstreamInitialization:
     """Tests for genBitstream initialization."""
 
     def test_initializes_tile_dicts_with_zeros(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Verify tileDict initialized with zeros for each tile."""
         spec_file = temp_output_dir / "spec.bin"
@@ -35,16 +35,12 @@ class TestGenBitstreamInitialization:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
-
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
         assert output_file.with_suffix(".csv").exists()
 
     def test_grid_dimensions_calculated_correctly(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Test that grid dimensions are extracted from TileMap coordinates."""
         spec_file = temp_output_dir / "spec.bin"
@@ -54,10 +50,6 @@ class TestGenBitstreamInitialization:
         fasm_file.write_text("")
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -86,64 +78,16 @@ class TestGenBitstreamFasmProcessing:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """CLK features should be skipped during processing."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.W2MID7.A_I",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.CLK.enable",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.W2MID7.A_I\nX0Y1.CLK.enable\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string",
-            return_value="canonical_string",
-        )
-
-        def mock_parse_fasm_string(_s):
-            return fasm_lines
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string",
-            side_effect=mock_parse_fasm_string,
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -156,7 +100,6 @@ class TestGenBitstreamFasmProcessing:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """With MultiClkDomains enabled, CLK features are applied, not skipped."""
         spec_file = temp_output_dir / "spec.bin"
@@ -168,36 +111,10 @@ class TestGenBitstreamFasmProcessing:
         spec["TileSpecs"]["X0Y1"]["CLK.enable"] = {60: "1"}
         spec["TileSpecs_No_Mask"]["X0Y1"]["CLK.enable"] = {60: "1"}
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.CLK.enable",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.CLK.enable\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(spec, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=lambda feature: feature.feature,
-        )
 
         # Bit 60 lives in frame 1 (60 // 32), reversed within its 32-bit row.
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
@@ -216,7 +133,6 @@ class TestGenBitstreamFasmProcessing:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """MultiClkDomains stops filtering, so an unspecced CLK feature errors."""
         spec_file = temp_output_dir / "spec.bin"
@@ -226,82 +142,26 @@ class TestGenBitstreamFasmProcessing:
         spec = copy.deepcopy(minimal_spec_dict)
         spec["ArchSpecs"]["MultiClkDomains"] = True
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.CLK.enable",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.CLK.enable\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(spec, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=lambda feature: feature.feature,
-        )
 
         with pytest.raises(SpecMissMatch):
             gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
     def test_valid_feature_sets_bits_in_tile(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Valid features should set bits in tileDict."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.W2MID7.A_I",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.W2MID7.A_I\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -311,58 +171,17 @@ class TestGenBitstreamFasmProcessing:
         assert "X0Y1" in csv_content
 
     def test_multiple_features_same_tile(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Multiple features for same tile should all be processed."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.W2MID7.A_I",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.GND0.A_T",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.W2MID7.A_I\nX0Y1.GND0.A_T\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -371,58 +190,17 @@ class TestGenBitstreamFasmProcessing:
         assert "X0Y1" in csv_content
 
     def test_multiple_features_different_tiles(
-        self, minimal_spec_dict, temp_output_dir, mocker
+        self, minimal_spec_dict, temp_output_dir
     ) -> None:
         """Features for different tiles should update both."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.W2MID7.A_I",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X1Y1.LUT4.INIT",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.W2MID7.A_I\nX1Y1.LUT4.INIT\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -435,47 +213,16 @@ class TestGenBitstreamFasmProcessing:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
         """Feature with value=1 should set bit to 1."""
         spec_file = temp_output_dir / "spec.bin"
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.W2MID7.A_I",
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
+        fasm_file.write_text("X0Y1.W2MID7.A_I\n")
 
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
 
@@ -486,52 +233,22 @@ class TestGenBitstreamFasmProcessing:
         self,
         minimal_spec_dict,
         temp_output_dir,
-        mocker,
     ) -> None:
-        """Feature with value=0 should set bit to 0."""
+        """A zero-valued feature configures nothing; the same feature set to 1 does."""
         spec_file = temp_output_dir / "spec.bin"
-        fasm_file = temp_output_dir / "test.fasm"
-        output_file = temp_output_dir / "output.bin"
-
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature="X0Y1.W2MID7.A_I",
-                    start=None,
-                    end=None,
-                    value=0,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            ),
-        ]
-
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
+        def csv_for(fasm_text: str, name: str) -> str:
+            fasm_file = temp_output_dir / f"{name}.fasm"
+            fasm_file.write_text(fasm_text)
+            output_file = temp_output_dir / f"{name}.bin"
+            gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
+            return output_file.with_suffix(".csv").read_text()
 
-        def mock_set_feature_to_str(feature):
-            return feature.feature
-
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=mock_set_feature_to_str,
-        )
-
-        gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
-
-        csv_path = output_file.with_suffix(".csv")
-        assert csv_path.exists()
+        empty = csv_for("", "empty")
+        assert csv_for("X0Y1.W2MID7.A_I = 0\n", "zero") == empty
+        assert csv_for("X0Y1.W2MID7.A_I\n", "one") != empty
 
     def test_empty_fasm_produces_zero_bitstream(
         self, minimal_spec_dict, temp_output_dir, mocker
@@ -544,9 +261,7 @@ class TestGenBitstreamFasmProcessing:
         with spec_file.open("wb") as f:
             pickle.dump(minimal_spec_dict, f)
 
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=[])
-        mocker.patch("fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="")
-        mocker.patch("fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=[])
+        fasm_file.write_text("")
         mock_logger = mocker.patch("fabulous_bit_gen.bit_gen.logger")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
@@ -580,37 +295,11 @@ class TestGenBitstreamFasmProcessing:
         fasm_file = temp_output_dir / "test.fasm"
         output_file = temp_output_dir / "output.bin"
 
-        fasm_lines = [
-            FasmLine(
-                set_feature=SetFasmFeature(
-                    feature=f,
-                    start=None,
-                    end=None,
-                    value=1,
-                    value_format=None,
-                ),
-                annotations=None,
-                comment=None,
-            )
-            for f in features
-        ]
+        fasm_file.write_text("".join(f"{feature}\n" for feature in features))
 
         with spec_file.open("wb") as f:
             pickle.dump(spec_dict, f)
 
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_filename", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.fasm_tuple_to_string", return_value="canonical"
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.parse_fasm_string", return_value=fasm_lines
-        )
-        mocker.patch(
-            "fabulous_bit_gen.bit_gen.set_feature_to_str",
-            side_effect=lambda f: f.feature,
-        )
         mock_logger = mocker.patch("fabulous_bit_gen.bit_gen.logger")
 
         gen_bitstream(str(fasm_file), str(spec_file), str(output_file))
