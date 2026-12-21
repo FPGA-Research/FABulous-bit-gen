@@ -37,13 +37,7 @@ from enum import StrEnum
 from importlib.metadata import version as _pkg_version
 from pathlib import Path
 
-from fasm import (
-    FasmLine,
-    fasm_tuple_to_string,
-    parse_fasm_filename,
-    parse_fasm_string,
-    set_feature_to_str,
-)
+from fasm_toolkit import FasmFile, parse_file
 from loguru import logger
 
 from fabulous_bit_gen.custom_exception import SpecMissMatch
@@ -168,28 +162,8 @@ def bitstring_to_bytes(s: str) -> bytes:
     return int(s, 2).to_bytes(math.ceil(len(s) / 8), byteorder="big")
 
 
-def _parse_fasm_to_canon_list(fasm_file: str) -> list:
-    """Parse a FASM file and return its canonicalised feature list.
-
-    Two-pass: raw parse -> canonical string -> re-parse to resolve shorthand.
-
-    Parameters
-    ----------
-    fasm_file : str
-        Path to the FASM file.
-
-    Returns
-    -------
-    list
-        Canonicalised list of ``FasmLine`` objects.
-    """
-    fasm_lines = parse_fasm_filename(fasm_file)
-    canonical_str = fasm_tuple_to_string(fasm_lines, True)
-    return list(parse_fasm_string(canonical_str))
-
-
 def _apply_fasm_features(
-    canon_list: list[FasmLine],
+    canonical_fasm: FasmFile,
     spec_dict: dict,
     tile_bits: dict[str, list[int]],
     tile_bits_no_mask: dict[str, list[int]],
@@ -199,8 +173,8 @@ def _apply_fasm_features(
 
     Parameters
     ----------
-    canon_list : list[FasmLine]
-        Canonicalised FASM lines from ``_parse_fasm_to_canon_list``.
+    canonical_fasm : FasmFile
+        Canonical FASM: one width-one, value-one feature per line.
     spec_dict : dict
         Must contain ``TileMap``, ``TileSpecs``, and ``TileSpecs_No_Mask``.
     tile_bits : dict[str, list[int]]
@@ -231,10 +205,8 @@ def _apply_fasm_features(
     }
     carry_mux_remaps = 0
 
-    for line in canon_list:
-        if not line.set_feature:
-            continue
-        feature_str = set_feature_to_str(line.set_feature)
+    for feature in canonical_fasm.features():
+        feature_str = feature.to_string()
         if "CLK" in feature_str and not bitstream_format.multi_clk_domains:
             continue
 
@@ -627,8 +599,8 @@ def gen_bitstream(
         If the bitstream format is invalid or the grid exceeds
         ``FRAME_SELECT_WIDTH`` capacity.
     """
-    canon_list = _parse_fasm_to_canon_list(fasm_file)
-    if not canon_list:
+    canonical_fasm = parse_file(fasm_file).canonical()
+    if not canonical_fasm:
         logger.warning(
             "FASM file contains no features; the generated bitstream will be all zeros."
         )
@@ -646,7 +618,7 @@ def gen_bitstream(
     tile_bits_no_mask = {tile: [0] * total_bits for tile in spec_dict["TileMap"]}
 
     carry_mux_remaps, touched_bits = _apply_fasm_features(
-        canon_list, spec_dict, tile_bits, tile_bits_no_mask, bitstream_format
+        canonical_fasm, spec_dict, tile_bits, tile_bits_no_mask, bitstream_format
     )
 
     num_columns, num_rows = _compute_grid_size(tile_bits)
